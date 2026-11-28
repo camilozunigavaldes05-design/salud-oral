@@ -320,7 +320,7 @@ class PermisosTests(BaseEvaluacionTests):
             rol=Usuario.Rol.PROFESIONAL,
         )
         Profesional.objects.create(
-            usuario=profesional, registro="1", especialidad="Odontología",
+            usuario=profesional, registro="1", especialidad="GENERAL",
             centro="Centro", comuna="Viña del Mar",
         )
         self.client.force_login(profesional)
@@ -348,3 +348,88 @@ class ModeloRealTests(TestCase):
         inicio = time.perf_counter()
         clasificador.probabilidad_de_riesgo(imagen_bytes("buena", formato="PNG"))
         self.assertLess(time.perf_counter() - inicio, 10)
+
+
+class TomarFotoTests(BaseEvaluacionTests):
+    """Dos <input> con el mismo name: la cámara y un archivo que ya existe.
+
+    Lo frágil acá es el contrato con el navegador, no la lógica: que el
+    servidor reciba la foto venga del input que venga, y que el input
+    vacío no pise al que sí trae archivo.
+    """
+
+    def marcado(self):
+        import re
+
+        cuerpo = self.client.get(reverse("evaluaciones:nueva")).content.decode()
+        return cuerpo, re.findall(r'<input[^>]*type="file"[^>]*>', cuerpo)
+
+    def test_la_pantalla_ofrece_las_dos_formas(self):
+        cuerpo, entradas = self.marcado()
+        self.assertIn("Tomar una foto", cuerpo)
+        self.assertIn("Elegir una foto", cuerpo)
+        self.assertEqual(len(entradas), 2)
+
+    def test_una_abre_la_camara_y_la_otra_no(self):
+        """`capture` es lo único que hace que el teléfono abra la cámara."""
+        _, entradas = self.marcado()
+        con_camara = [e for e in entradas if "capture=" in e]
+        self.assertEqual(len(con_camara), 1)
+        self.assertIn('capture="user"', con_camara[0])
+
+    def test_los_dos_input_comparten_el_nombre_del_campo(self):
+        """Si no, el servidor solo vería uno de los dos."""
+        _, entradas = self.marcado()
+        for entrada in entradas:
+            self.assertIn('name="imagen"', entrada)
+
+    def test_ningun_input_se_declara_obligatorio(self):
+        """Basta con que uno traiga archivo; `required` bloquearía el envío."""
+        _, entradas = self.marcado()
+        for entrada in entradas:
+            self.assertNotIn("required", entrada)
+
+    def test_acepta_cualquier_imagen_para_que_el_telefono_ofrezca_la_camara(self):
+        """Con tipos MIME explícitos algunos Android esconden la cámara."""
+        _, entradas = self.marcado()
+        for entrada in entradas:
+            self.assertIn('accept="image/*"', entrada)
+
+    def test_los_input_quedan_alcanzables_con_el_teclado(self):
+        """Ocultos con `visually-hidden`, nunca con display:none ni hidden."""
+        _, entradas = self.marcado()
+        for entrada in entradas:
+            self.assertIn("visually-hidden", entrada)
+            # Quitar la clase antes de buscar: "visually-hidden" contiene
+            # "hidden" y la comprobación se contradecía sola.
+            resto = entrada.replace("visually-hidden", "")
+            self.assertNotIn("hidden", resto)
+            self.assertNotIn("display:none", resto.replace(" ", ""))
+
+    def test_cada_boton_activa_su_propio_input(self):
+        """Sin el <label for> correcto, los botones no hacen nada sin JS."""
+        import re
+
+        cuerpo, entradas = self.marcado()
+        ids = sorted(re.search(r'id="([^"]+)"', e).group(1) for e in entradas)
+        fors = sorted(re.findall(r'<label[^>]*class="boton[^"]*"[^>]*for="([^"]+)"', cuerpo))
+        self.assertEqual(ids, fors)
+
+    def test_la_foto_tomada_con_la_camara_se_analiza_igual(self):
+        """El recorrido completo, con el archivo llegando por el campo."""
+        respuesta = self.enviar(imagen=archivo(nombre="camara.jpg"))
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(Evaluacion.objects.filter(paciente=self.paciente).count(), 1)
+
+    def test_el_servidor_sigue_rechazando_lo_que_no_es_imagen(self):
+        """`accept` es una pista para el navegador, no una validación."""
+        falsa = SimpleUploadedFile("x.jpg", b"no soy imagen", content_type="image/jpeg")
+        respuesta = self.enviar(imagen=falsa)
+        self.assertContains(respuesta, "no es una imagen válida")
+        self.assertEqual(Evaluacion.objects.count(), 0)
+
+    def test_funciona_sin_javascript(self):
+        """La cámara no puede depender de un guion: son <label> e <input>."""
+        cuerpo, _ = self.marcado()
+        # Los botones son <label for>, no <button> que necesiten un manejador.
+        self.assertNotIn("data-solo-con-js", cuerpo.split("tomar-foto")[1][:600])

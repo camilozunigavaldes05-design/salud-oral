@@ -21,7 +21,7 @@ def avisar_nuevo_profesional(profesional):
             administrador,
             Notificacion.Tipo.VERIFICACION,
             "Nuevo profesional por verificar",
-            f"{usuario.first_name} {usuario.last_name} ({profesional.especialidad}, "
+            f"{usuario.first_name} {usuario.last_name} ({profesional.get_especialidad_display()}, "
             f"registro {profesional.registro}) espera la verificación de su perfil.",
         )
 

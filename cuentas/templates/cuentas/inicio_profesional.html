@@ -8,7 +8,7 @@
     <div>
       <h1>Hola, {{ user.first_name|capfirst }}</h1>
       <p class="fecha">
-        {{ profesional.especialidad }} · {{ profesional.centro }}, {{ profesional.comuna }}
+        {{ profesional.get_especialidad_display }} · {{ profesional.centro }}, {{ profesional.comuna }}
       </p>
     </div>
     {% if profesional.verificado %}
@@ -31,6 +31,14 @@
       <strong>No has puesto la dirección de tu consulta.</strong>
       Tus pacientes ven el centro y la comuna, pero no pueden abrir la ruta en el mapa.
       <a href="{% url 'cuentas:mi_consulta' %}">Agregarla ahora</a>.
+    </p>
+  {% endif %}
+
+  {% if not profesional.region %}
+    <p class="aviso">
+      <strong>No has indicado tu región.</strong>
+      Cuando un paciente filtra el directorio por región, tu perfil no aparece.
+      <a href="{% url 'cuentas:mi_consulta' %}">Indicarla ahora</a>.
     </p>
   {% endif %}
 
@@ -97,9 +105,11 @@
   <aside class="columna" aria-label="Tu próximo paciente">
     {% if paciente_de_turno %}
       <div class="ficha">
-        <span class="retrato" aria-hidden="true">
-          {{ paciente_de_turno.first_name|first|upper }}{{ paciente_de_turno.last_name|first|upper }}
-        </span>
+        {% comment %}
+        La foto del paciente solo la sirve la vista si hay una cita
+        vigente; acá ya estamos dentro de esa condición.
+        {% endcomment %}
+        {% include "_retrato.html" with persona=paciente_de_turno tamano="grande" %}
         <h2>{{ paciente_de_turno.first_name|capfirst }} {{ paciente_de_turno.last_name|capfirst }}</h2>
         <p class="sub">Próximo paciente</p>
       </div>

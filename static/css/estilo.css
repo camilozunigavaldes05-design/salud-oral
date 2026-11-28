@@ -201,7 +201,9 @@
 :root[data-tema="oscuro"] .boton-peligro:hover { color: var(--error-texto); }
 @media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .boton-peligro:hover { color: var(--error-texto); } }
 :root[data-tema="oscuro"] .vacio .icono-circulo { color: var(--accion); }
+:root[data-tema="oscuro"] .mapa-marco { filter: brightness(0.82) contrast(1.05); }
 @media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .vacio .icono-circulo { color: var(--accion); } }
+@media (prefers-color-scheme: dark) { :root:not([data-tema="claro"]) .mapa-marco { filter: brightness(0.82) contrast(1.05); } }
 
 /* --- Reset -------------------------------------------------------------- */
 *, *::before, *::after { box-sizing: border-box; }
@@ -426,7 +428,17 @@ main.contenedor { padding-top: var(--s-500); padding-bottom: var(--s-800); }
   padding: var(--s-300);
 }
 .tarjeta-estrecha { max-width: 480px; margin: 0 auto; }
+
+/* Separacion entre tarjetas apiladas en flujo normal. */
 .tarjeta + .tarjeta { margin-top: var(--s-300); }
+/* Pero dentro de una grilla el hueco ya lo pone `gap`, y este margen
+   ademas rompia el estirado: la fila medía 403px y las tarjetas que lo
+   llevaban quedaban en 379, 24px mas cortas y 24px mas abajo. Era lo que
+   hacia que los widgets del panel se vieran de distinto tamano. */
+.panel > .tarjeta + .tarjeta,
+.rejilla > .tarjeta + .tarjeta,
+.publicar > .tarjeta + .tarjeta,
+.reporte > .tarjeta + .tarjeta { margin-top: 0; }
 
 .rejilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s-300); margin-top: var(--s-400); }
 .opcion { display: flex; flex-direction: column; }
@@ -653,6 +665,307 @@ ul.errorlist.nonfield {
 }
 .enlace-mapa:hover { background: var(--accion-suave); text-decoration: underline; }
 .enlace-mapa .icono { width: 16px; height: 16px; }
+
+/* --- Publicar horas: calendario y franjas --------------------------------
+   El calendario es una <table> de verdad, no una rejilla de divs: un mes
+   son filas de semanas y columnas de dias, y asi el lector de pantalla
+   anuncia "martes 3" sin que haya que explicarselo con ARIA.
+
+   Las franjas son <label> con una casilla adentro. La casilla sigue ahi,
+   solo tapada: conserva el foco, el teclado y el envio del formulario.
+   ------------------------------------------------------------------------ */
+.publicar {
+  display: grid;
+  /* La columna de horas se topa: estirada a 1900px daba trece fichas por
+     fila, que se lee como una tira y no como un selector de horas. A 620px
+     entran siete, una semana de ancho, y el ojo las abarca de una. */
+  grid-template-columns: minmax(280px, 340px) minmax(0, 620px);
+  justify-content: start;
+  gap: var(--s-300);
+  align-items: start;
+}
+
+.calendario-cabecera {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s-100); margin-bottom: var(--s-200);
+}
+.calendario-cabecera h2 { margin: 0; text-align: center; flex: 1; }
+.calendario-paso {
+  display: inline-grid; place-items: center;
+  width: 32px; height: 32px; flex: none;
+  border-radius: var(--r-full); color: var(--accion); text-decoration: none;
+  transition: background var(--dur-color) var(--curva);
+}
+.calendario-paso:hover { background: var(--accion-suave); text-decoration: none; }
+.calendario-paso-nulo { color: var(--borde); }
+
+.calendario-grilla { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.calendario-grilla th {
+  padding-bottom: var(--s-50); text-align: center;
+  font-size: 0.75rem; line-height: 1rem; font-weight: 600;
+  color: var(--texto-suave); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.calendario-grilla td { padding: 1px; text-align: center; }
+
+.celda {
+  display: grid; place-content: center; gap: var(--s-25);
+  aspect-ratio: 1; width: 100%;
+  border-radius: var(--r-lg);
+  font-size: 0.875rem; line-height: 1.25rem; font-weight: 500;
+  color: var(--texto); text-decoration: none;
+  transition: background var(--dur-color) var(--curva),
+              color var(--dur-color) var(--curva);
+}
+.celda:hover { background: var(--accion-suave); color: var(--accion); text-decoration: none; }
+.celda-fuera  { color: var(--texto-suave); }
+.celda-pasada { color: var(--borde-campo); cursor: default; }
+/* El dia de hoy se marca con un aro, no con relleno: el relleno ya dice
+   cual es el dia elegido y dos rellenos distintos se confunden. */
+.celda-hoy { box-shadow: inset 0 0 0 1px var(--borde-campo); }
+.celda-elegida {
+  background: var(--accion); color: var(--sobre-accion); font-weight: 600;
+  box-shadow: none;
+}
+.celda-elegida:hover { background: var(--accion-hover); color: var(--sobre-accion); }
+
+.celda-marca { display: flex; justify-content: center; gap: 2px; height: 5px; }
+.punto { display: inline-block; width: 5px; height: 5px; border-radius: var(--r-full); }
+.punto-libre     { background: var(--exito-texto); }
+.punto-reservado { background: var(--azul-700); }
+/* Sobre el relleno de accion los puntos de color se pierden. */
+.celda-elegida .punto { background: var(--sobre-accion); }
+
+.calendario-leyenda {
+  display: flex; gap: var(--s-200); justify-content: center;
+  margin: var(--s-200) 0 0;
+  font-size: 0.75rem; line-height: 1rem; color: var(--texto-suave);
+}
+.calendario-leyenda span { display: inline-flex; align-items: center; gap: var(--s-50); }
+
+.paso-form {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-75);
+  margin: 0 0 var(--s-200);
+  font-size: 0.875rem; line-height: 1.25rem;
+}
+.paso-form label { font-weight: 500; color: var(--texto-suave); margin: 0; }
+.paso-form select { width: auto; min-height: 32px; padding: var(--s-25) var(--s-75); }
+
+/* El fieldset solo agrupa para el lector de pantalla; la grilla es el div. */
+.franjas-caja { border: 0; padding: 0; margin: 0; min-width: 0; }
+.franjas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  /* Fila de alto fijo: todas las fichas miden igual sin depender de lo
+     que midan sus contenidos, y un nodo de texto que se cuele en la
+     grilla no puede volver a estirar una fila. */
+  grid-auto-rows: 40px;
+  gap: var(--s-75);
+}
+/* La etiqueta solo posiciona; el recuadro que se ve es el <span> de
+   adentro. Asi el estado marcado se pinta con `input:checked + span`, que
+   funciona en cualquier navegador, en vez de con :has(). */
+.franja { position: relative; display: block; height: 100%; }
+.franja > span {
+  display: flex; align-items: center; justify-content: center; gap: var(--s-25);
+  /* Alto completo de la fila: una ficha ocupada y una libre deben medir
+     igual o la fila se ve desalineada. */
+  height: 100%; padding: var(--s-50);
+  border: 1px solid var(--borde-campo); border-radius: var(--r-lg);
+  background: var(--superficie); color: var(--texto);
+  font-size: 0.875rem; line-height: 1.25rem; font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  transition: background var(--dur-color) var(--curva),
+              border-color var(--dur-color) var(--curva),
+              color var(--dur-color) var(--curva);
+}
+.franja input {
+  /* Tapada pero viva: recibe foco y teclado como cualquier casilla. */
+  position: absolute; inset: 0; margin: 0;
+  width: 100%; height: 100%;
+  opacity: 0; cursor: pointer;
+}
+.franja input:hover + span {
+  border-color: var(--accion); background: var(--accion-suave); color: var(--accion);
+}
+.franja input:checked + span {
+  background: var(--accion); border-color: var(--accion);
+  color: var(--sobre-accion); font-weight: 600;
+}
+/* El foco se dibuja en el recuadro porque la casilla es invisible. */
+.franja input:focus-visible + span { outline: 2px solid var(--accion); outline-offset: 2px; }
+
+/* Ocupadas: se ven, no se marcan. Llevan el color de su estado para que
+   coincidan con las etiquetas de mas abajo en la misma pantalla. */
+.franja-DISPONIBLE > span {
+  background: var(--exito-fondo); border-color: var(--exito-borde); color: var(--exito-texto);
+}
+.franja-RESERVADO > span {
+  background: var(--azul-50); border-color: var(--azul-200); color: var(--azul-700);
+}
+.franja-PASADO > span {
+  background: var(--gris-100); border-color: var(--borde); color: var(--texto-suave);
+  text-decoration: line-through;
+}
+
+/* El visto hereda el color del estado, pero el que informa es el visto. */
+.franja > span > .icono-check { flex: none; }
+
+.franjas-leyenda {
+  margin: var(--s-100) 0 0;
+  font-size: 0.75rem; line-height: 1rem; color: var(--texto-suave);
+}
+
+.rango { margin-top: var(--s-300); border-top: 1px solid var(--borde); padding-top: var(--s-200); }
+.rango summary {
+  cursor: pointer; font-size: 0.875rem; line-height: 1.25rem;
+  font-weight: 600; color: var(--accion);
+}
+.rango summary:hover { text-decoration: underline; }
+.rango .ayuda { margin-top: var(--s-100); }
+
+/* --- Tomar una foto -----------------------------------------------------
+   Dos <label> con pinta de boton, cada una atada a su <input type=file>.
+   Los input van visualmente ocultos pero siguen enfocables: sin esto el
+   teclado no llega a ellos. Funciona sin JavaScript.
+   ------------------------------------------------------------------------ */
+.tomar-foto { display: flex; flex-wrap: wrap; gap: var(--s-100); margin-top: var(--s-50); }
+/* `input[type=file]` de mas arriba le gana en especificidad a
+   .visually-hidden y le devolvia el ancho completo: el input quedaba
+   recortado, o sea invisible, pero ocupando 1895px en absoluto, y la
+   pagina se iba a 2755px de ancho con barra horizontal. Hay que ganarle
+   aqui, no a punta de !important. */
+.tomar-foto input[type="file"] {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0; border: 0;
+  clip: rect(0 0 0 0); clip-path: inset(50%);
+  overflow: hidden; white-space: nowrap;
+}
+/* En el telefono, que es donde se usa la camara, cada boton toma su fila:
+   un objetivo tactil ancho se acierta sin mirar. */
+.tomar-foto-boton { flex: 1 1 200px; justify-content: center; }
+/* Mientras el input tiene el foco por teclado, se marca su boton. */
+.tomar-foto input:focus-visible + .boton,
+.tomar-foto .boton:has(+ input:focus-visible) {
+  outline: var(--foco-grosor) solid var(--foco); outline-offset: var(--foco-sep);
+}
+.tomar-foto-elegida {
+  flex-basis: 100%; margin: 0;
+  font-size: 0.875rem; line-height: 1.25rem; color: var(--texto-suave);
+}
+.tomar-foto-elegida:empty { display: none; }
+.tomar-foto .vista-previa { flex-basis: 100%; }
+
+/* --- Retrato del profesional ---------------------------------------------
+   La foto y las iniciales comparten tamano y forma: una lista mezclada no
+   se ve rota, y el hueco no parece un error de carga.
+   ------------------------------------------------------------------------ */
+.retrato-foto {
+  display: grid; place-items: center;
+  width: 64px; height: 64px; flex: none;
+  border-radius: var(--r-full);
+  object-fit: cover;
+  background: var(--accion-suave); color: var(--accion);
+  font-size: 1.25rem; line-height: 1; font-weight: 600; letter-spacing: 0.02em;
+  /* El aro despega la foto de la tarjeta sin recortarla con un borde duro. */
+  box-shadow: 0 0 0 1px var(--borde);
+}
+.retrato-grande { width: 88px; height: 88px; font-size: 1.75rem; }
+
+/* --- Tarjeta de un profesional en el directorio --------------------------
+   La persona arriba y el lugar abajo. El boton ocupa todo el ancho porque
+   es la unica accion de la tarjeta y no compite con nada.
+   ------------------------------------------------------------------------ */
+.ficha-profesional { display: flex; flex-direction: column; gap: var(--s-200); }
+.ficha-profesional-cabecera {
+  display: flex; align-items: center; gap: var(--s-200);
+}
+.ficha-profesional-quien { min-width: 0; }
+.ficha-profesional-quien h2 { margin: 0 0 var(--s-25); }
+.ficha-profesional-especialidad {
+  margin: 0 0 var(--s-75);
+  font-size: 0.875rem; line-height: 1.25rem; color: var(--texto-suave);
+}
+.ficha-profesional .acciones { margin-top: auto; }
+
+/* Cabecera de la pagina del profesional: mismo orden, mas grande. */
+.encabezado-profesional {
+  display: flex; align-items: center; gap: var(--s-300);
+  margin-bottom: var(--s-300); flex-wrap: wrap;
+}
+.encabezado-profesional h1 { margin: 0 0 var(--s-50); }
+.encabezado-profesional .fecha { margin-bottom: var(--s-75); }
+
+/* --- Mapa incrustado -----------------------------------------------------
+   Un <iframe> de OpenStreetMap. Sin clave ni facturacion, al reves que el
+   Embed API de Google.
+   ------------------------------------------------------------------------ */
+/* Se topa el ancho: estirado a toda la tarjeta quedaba una tira de 5.7:1,
+   casi todo mapa vacio alrededor del marcador. */
+.mapa { margin: var(--s-200) 0 0; max-width: 640px; }
+/* El marco recorta: el iframe se dibuja mas alto y la barra que OSM pega
+   abajo (20px, con un enlace de donacion) queda fuera de la vista. El
+   credito a OSM lo pone `.mapa-pie`, que no es decoracion sino lo que
+   exige la licencia ODbL de sus datos. */
+.mapa-marco {
+  position: relative; overflow: hidden;
+  aspect-ratio: 16 / 9; min-height: 220px;
+  border: 1px solid var(--borde); border-radius: var(--r-xl);
+  background: var(--gris-100);
+}
+.mapa-lienzo {
+  position: absolute; inset: 0;
+  display: block; width: 100%; height: calc(100% + 22px);
+  border: 0;
+}
+.mapa-pie {
+  display: flex; flex-wrap: wrap; gap: var(--s-25) var(--s-100);
+  margin: var(--s-75) 0 0;
+  font-size: 0.75rem; line-height: 1rem; color: var(--texto-suave);
+}
+
+/* La foto actual arriba del formulario, para saber que se va a reemplazar. */
+.campo-retrato {
+  display: flex; align-items: center; gap: var(--s-200);
+  padding-bottom: var(--s-200); margin-bottom: var(--s-200);
+  border-bottom: 1px solid var(--borde);
+}
+
+/* --- Filtro del directorio -----------------------------------------------
+   Una barra de desplegables sobre la lista. Es un <form> GET de verdad:
+   sin JavaScript se envia con su boton y la busqueda queda en la URL.
+   ------------------------------------------------------------------------ */
+.filtro {
+  display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-100);
+  padding: var(--s-200);
+  margin-bottom: var(--s-200);
+  border: 1px solid var(--borde);
+  border-radius: var(--r-2xl);
+  background: var(--superficie);
+}
+.filtro-campos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--s-100);
+  flex: 1 1 520px;
+  min-width: 0;
+}
+.filtro-campos .campo { margin: 0; min-width: 0; }
+.filtro-campos label {
+  font-size: 0.75rem; line-height: 1rem; font-weight: 600;
+  color: var(--texto-suave); text-transform: uppercase; letter-spacing: 0.04em;
+  margin-bottom: var(--s-25);
+}
+.filtro-campos select { min-height: 40px; }
+.filtro-acciones { display: flex; flex-wrap: wrap; gap: var(--s-75); flex: none; }
+
+/* Cuantos resultados hay. Va con role=status para que el lector lo anuncie
+   al volver de filtrar, que es justo lo que el paciente quiere saber. */
+.filtro-cuenta {
+  margin: 0 0 var(--s-200);
+  font-size: 0.875rem; line-height: 1.25rem; color: var(--texto-suave);
+}
 
 /* --- Avisos ------------------------------------------------------------- */
 .aviso-item { padding: var(--s-200) 0; border-bottom: 1px solid var(--borde); }
@@ -1242,6 +1555,9 @@ ul.errorlist.nonfield {
 @media (max-width: 1000px) {
   /* Bajo este ancho ya no cabe: la columna pasa a ocupar el ancho completo. */
   .cuerpo-principal:has(.columna) { grid-template-columns: minmax(0, 1fr); }
+  /* El calendario deja de ir al lado de las horas y se pone arriba. */
+  .publicar { grid-template-columns: minmax(0, 1fr); }
+  .calendario { max-width: 420px; }
   .columna {
     border-left: 0; border-top: 1px solid var(--borde);
     display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -1298,6 +1614,14 @@ ul.errorlist.nonfield {
 }
 @media (max-width: 640px) {
   .reporte { grid-template-columns: 1fr; }
+  /* Los desplegables pasan a una columna: a dos quedan ilegibles. */
+  .filtro-campos { grid-template-columns: minmax(0, 1fr); flex-basis: 100%; }
+  .filtro-acciones { width: 100%; }
+  .filtro-acciones .boton { flex: 1; }
+  /* En telefono entran cuatro franjas por fila sin encogerlas tanto que
+     el blanco tactil quede bajo los 40px. */
+  .franjas { grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: var(--s-50); }
+  .calendario { max-width: none; }
   .contenedor { padding-left: var(--s-200); padding-right: var(--s-200); }
   main.contenedor { padding-top: var(--s-300); padding-bottom: var(--s-600); }
   h1 { font-size: 1.875rem; line-height: 2.25rem; }

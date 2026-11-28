@@ -46,14 +46,28 @@ def horarios_disponibles(profesional=None):
     return horarios.order_by("inicio")
 
 
-def profesionales_disponibles():
-    disponibles = horarios_disponibles().values("profesional")
+def profesionales_disponibles(filtro=None):
+    """Profesionales verificados con al menos una hora libre.
+
+    `filtro` es un FiltroDirectorioForm. Recorta en dos pasos porque son
+    dos preguntas distintas: el tramo y el plazo acotan los *horarios*
+    (quién tiene una hora el jueves en la mañana), y la region, la comuna
+    y la especialidad acotan a los *profesionales*.
+    """
+    horarios = horarios_disponibles()
+    if filtro is not None:
+        horarios = filtro.acotar_horarios(horarios)
+
+    profesionales = Profesional.objects.filter(
+        verificado=True,
+        usuario__estado=Usuario.Estado.ACTIVA,
+        pk__in=horarios.values("profesional"),
+    )
+    if filtro is not None:
+        profesionales = filtro.acotar_profesionales(profesionales)
+
     return (
-        Profesional.objects.filter(
-            verificado=True,
-            usuario__estado=Usuario.Estado.ACTIVA,
-            pk__in=disponibles,
-        )
+        profesionales
         .select_related("usuario")
         .order_by("usuario__last_name", "usuario__first_name")
     )

@@ -7,7 +7,7 @@
   <header class="panel-saludo">
     <div>
       <h1>Mis horarios de atención</h1>
-      <p class="fecha">Los bloques que publiques quedan visibles para los pacientes.</p>
+      <p class="fecha">Elige un día en el calendario y marca las horas que abres.</p>
     </div>
     <a class="boton boton-secundario" href="{% url 'agenda:citas_profesional' %}">
       <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-calendar-check"></use></svg>
@@ -15,31 +15,202 @@
     </a>
   </header>
 
-  <section class="tarjeta">
-    <h2 class="heading-6">Publicar nuevos bloques</h2>
-    <form method="post" novalidate>
-      {% csrf_token %}
-      <div class="fila-campos">
-        {% include "_campos.html" %}
-      </div>
-      <p class="ayuda">
-        Si eliges una duración, el rango se divide en varios bloques seguidos.
-        Por ejemplo, de 09:00 a 11:00 en bloques de 30 minutos publica 4 horas.
-      </p>
-      <div class="acciones">
-        <button type="submit" class="boton">
-          <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-plus"></use></svg>
-          Publicar
-        </button>
-      </div>
-    </form>
-  </section>
+  <div class="publicar">
+    {# ---------- Calendario del mes ---------- #}
+    <section class="tarjeta calendario" aria-label="Calendario">
+      <header class="calendario-cabecera">
+        {% if mes.anterior %}
+          <a class="calendario-paso" href="?mes={{ mes.anterior|date:'Y-m' }}&amp;dia={{ dia|date:'Y-m-d' }}&amp;cada={{ paso }}"
+             aria-label="Mes anterior">
+            <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-caret-left"></use></svg>
+          </a>
+        {% else %}
+          {# Sin mes anterior publicable: se deja el hueco para que el título no salte. #}
+          <span class="calendario-paso calendario-paso-nulo" aria-hidden="true">
+            <svg class="icono"><use href="{% static 'img/iconos.svg' %}#i-caret-left"></use></svg>
+          </span>
+        {% endif %}
 
-  <section class="tarjeta" style="margin-top: 24px;">
-    <h2 class="heading-6">Próximos bloques</h2>
-    {% for dia, horarios in dias %}
+        <h2 class="heading-6">{{ mes.ancla|date:"F \d\e Y"|capfirst }}</h2>
+
+        {% if mes.siguiente %}
+          <a class="calendario-paso" href="?mes={{ mes.siguiente|date:'Y-m' }}&amp;dia={{ dia|date:'Y-m-d' }}&amp;cada={{ paso }}"
+             aria-label="Mes siguiente">
+            <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-caret-right"></use></svg>
+          </a>
+        {% else %}
+          <span class="calendario-paso calendario-paso-nulo" aria-hidden="true">
+            <svg class="icono"><use href="{% static 'img/iconos.svg' %}#i-caret-right"></use></svg>
+          </span>
+        {% endif %}
+      </header>
+
+      <table class="calendario-grilla">
+        <caption class="visually-hidden">
+          Días de {{ mes.ancla|date:"F \d\e Y" }}. Cada día indica cuántas horas tienes publicadas.
+        </caption>
+        <thead>
+          <tr>
+            {% for corto in mes.dias_cortos %}<th scope="col">{{ corto }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for semana in mes.semanas %}
+            <tr>
+              {% for celda in semana %}
+                <td>
+                  {% if celda.pasado %}
+                    <span class="celda celda-pasada">{{ celda.dia }}</span>
+                  {% else %}
+                    <a class="celda{% if celda.fecha == dia %} celda-elegida{% endif %}{% if not celda.del_mes %} celda-fuera{% endif %}{% if celda.hoy %} celda-hoy{% endif %}"
+                       href="?mes={{ mes.ancla|date:'Y-m' }}&amp;dia={{ celda.fecha|date:'Y-m-d' }}&amp;cada={{ paso }}"
+                       {% if celda.fecha == dia %}aria-current="date"{% endif %}>
+                      <span class="celda-numero">{{ celda.dia }}</span>
+                      {% if celda.total %}
+                        <span class="celda-marca" aria-hidden="true">
+                          {% if celda.libres %}<i class="punto punto-libre"></i>{% endif %}
+                          {% if celda.reservados %}<i class="punto punto-reservado"></i>{% endif %}
+                        </span>
+                        <span class="visually-hidden">
+                          {{ celda.libres }} {{ celda.libres|pluralize:"hora libre,horas libres" }},
+                          {{ celda.reservados }} {{ celda.reservados|pluralize:"reservada,reservadas" }}
+                        </span>
+                      {% endif %}
+                    </a>
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <p class="calendario-leyenda">
+        <span><i class="punto punto-libre" aria-hidden="true"></i> Libre</span>
+        <span><i class="punto punto-reservado" aria-hidden="true"></i> Reservada</span>
+      </p>
+    </section>
+
+    {# ---------- Horas del día elegido ---------- #}
+    <section class="tarjeta" aria-label="Horas del día elegido">
+      <h2 class="heading-6">{{ dia|date:"l j \d\e F"|capfirst }}</h2>
+
+      {# Cambiar el largo de la franja solo recarga la grilla, así que va por GET. #}
+      <form class="paso-form" method="get" data-auto-enviar>
+        <input type="hidden" name="dia" value="{{ dia|date:'Y-m-d' }}">
+        <input type="hidden" name="mes" value="{{ mes.ancla|date:'Y-m' }}">
+        <label for="cada">Cada hora dura</label>
+        <select id="cada" name="cada">
+          {% for opcion in pasos %}
+            <option value="{{ opcion }}"{% if opcion == paso %} selected{% endif %}>{{ opcion }} minutos</option>
+          {% endfor %}
+        </select>
+        {# Sin JS hace falta el botón; con JS el cambio del select ya envía. #}
+        <button type="submit" class="boton boton-secundario boton-chico" data-ocultar-con-js>Cambiar</button>
+      </form>
+
+      <form method="post" novalidate id="form-horas">
+        {% csrf_token %}
+        <input type="hidden" name="fecha" value="{{ dia|date:'Y-m-d' }}">
+        <input type="hidden" name="paso" value="{{ paso }}">
+        {{ form.non_field_errors }}
+        {{ form.franjas.errors }}
+
+        {% if franjas %}
+          {% comment %}
+          La grilla va en un div propio, no en el <fieldset>: con el <legend>
+          adentro, el fieldset-grilla deja huecos de celdas y estira filas.
+          El fieldset sigue agrupando las casillas para el lector de pantalla.
+          {% endcomment %}
+          <fieldset class="franjas-caja">
+            <legend class="visually-hidden">Horas que abres el {{ dia|date:"j \d\e F" }}</legend>
+            <div class="franjas">
+            {% for franja in franjas %}
+              {% if franja.libre %}
+                <label class="franja">
+                  <input type="checkbox" name="franjas" value="{{ franja.valor }}">
+                  <span>{{ franja.valor }}</span>
+                </label>
+              {% else %}
+                {% comment %}
+                Las ocupadas se muestran igual: así se lee el día completo.
+                El visto distingue "ya tomada" de "libre" sin depender del
+                color; las pasadas van tachadas, que tampoco es color.
+                {% endcomment %}
+                <span class="franja franja-{{ franja.estado }}">
+                  <span>
+                    {% if franja.estado != "PASADO" %}
+                      <svg class="icono-check" aria-hidden="true">
+                        <use href="{% static 'img/iconos.svg' %}#i-check"></use>
+                      </svg>
+                    {% endif %}
+                    {{ franja.valor }}
+                    <span class="visually-hidden">
+                      {% if franja.estado == "RESERVADO" %}reservada{% elif franja.estado == "DISPONIBLE" %}ya publicada{% else %}ya pasó{% endif %}
+                    </span>
+                  </span>
+                </span>
+              {% endif %}
+            {% endfor %}
+            </div>
+          </fieldset>
+
+          <p class="franjas-leyenda">
+            Las horas con un visto ya están publicadas o reservadas. Las tachadas ya pasaron.
+          </p>
+
+          <div class="acciones">
+            <button type="submit" class="boton">
+              <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-plus"></use></svg>
+              <span data-rotulo-publicar>Publicar las horas marcadas</span>
+            </button>
+            <button type="reset" class="boton boton-claro boton-chico" data-solo-con-js hidden>Limpiar</button>
+          </div>
+        {% else %}
+          <p class="aviso">
+            Ya pasó la jornada de este día. Elige otro en el calendario.
+          </p>
+        {% endif %}
+      </form>
+
+      <details class="rango">
+        <summary>Abrir muchas horas de una vez</summary>
+        <p class="ayuda">
+          Para una jornada completa sale más rápido escribir el rango que marcar
+          una por una. De 09:00 a 13:00 cada 30 minutos publica 8 horas seguidas.
+        </p>
+        <form method="post" novalidate>
+          {% csrf_token %}
+          <input type="hidden" name="fecha" value="{{ dia|date:'Y-m-d' }}">
+          <input type="hidden" name="paso" value="{{ paso }}">
+          <div class="fila-campos">
+            <div class="campo">
+              <label for="{{ form.hora_inicio.id_for_label }}">{{ form.hora_inicio.label }}</label>
+              {{ form.hora_inicio }}
+            </div>
+            <div class="campo">
+              <label for="{{ form.hora_fin.id_for_label }}">{{ form.hora_fin.label }}</label>
+              {{ form.hora_fin }}
+            </div>
+            <div class="campo">
+              <label for="{{ form.duracion.id_for_label }}">{{ form.duracion.label }}</label>
+              {{ form.duracion }}
+            </div>
+          </div>
+          <div class="acciones">
+            <button type="submit" class="boton boton-secundario">Publicar el rango</button>
+          </div>
+        </form>
+      </details>
+    </section>
+  </div>
+
+  {# ---------- Lo ya publicado ---------- #}
+  <section class="tarjeta" style="margin-top: var(--s-300);">
+    <h2 class="heading-6">Próximas horas publicadas</h2>
+    {% for fecha, horarios in dias %}
       <div class="dia">
-        <h3 class="title-3">{{ dia|date:"l j \d\e F"|capfirst }}</h3>
+        <h3 class="title-3">{{ fecha|date:"l j \d\e F"|capfirst }}</h3>
         {% for horario in horarios %}
           <div class="item-horario">
             <span class="hora">{{ horario.inicio|time:"H:i" }} a {{ horario.fin|time:"H:i" }}</span>
@@ -64,8 +235,16 @@
         <span class="icono-circulo" aria-hidden="true">
           <svg class="icono-grande" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-clock"></use></svg>
         </span>
-        <p class="body-6">Todavía no tienes bloques publicados. Usa el formulario de arriba para abrir tus primeras horas.</p>
+        <p class="body-6">
+          Todavía no tienes horas publicadas. Marca las primeras arriba y
+          aparecerán acá, listas para que un paciente las reserve.
+        </p>
       </div>
     {% endfor %}
   </section>
+{% endblock %}
+
+{% block guiones %}
+  <script src="{% static 'js/auto-enviar.js' %}?v={{ v_estaticos }}" defer></script>
+  <script src="{% static 'js/horarios.js' %}?v={{ v_estaticos }}" defer></script>
 {% endblock %}

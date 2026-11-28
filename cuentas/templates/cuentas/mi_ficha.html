@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block titulo %}Mis datos{% endblock %}
 
@@ -11,8 +12,24 @@
   </header>
 
   <section class="tarjeta" style="max-width: 560px;">
-    <form method="post" novalidate>
+    {% comment %}
+    enctype multipart es obligatorio: sin él el navegador manda solo el
+    nombre del archivo y la foto nunca llega al servidor.
+    {% endcomment %}
+    <form method="post" enctype="multipart/form-data" novalidate>
       {% csrf_token %}
+
+      <div class="campo-retrato">
+        {% include "_retrato.html" with persona=user tamano="grande" %}
+        <p class="caption-5" style="color: var(--texto-suave); margin: 0;">
+          {% if user.retrato %}
+            Tu foto actual. Si subes otra, reemplaza a esta.
+          {% else %}
+            Todavía no tienes foto. Mientras tanto se ven tus iniciales.
+          {% endif %}
+        </p>
+      </div>
+
       {% include "cuentas/_formulario.html" %}
       <div class="acciones">
         <button type="submit" class="boton">Guardar</button>
@@ -22,8 +39,12 @@
   </section>
 
   <p class="aviso" style="max-width: 560px; margin-top: 24px;">
-    Todos los campos son opcionales. Estos datos <strong>solo</strong> quedan visibles
+    Todos los campos son opcionales, la foto incluida. Estos datos <strong>solo</strong> quedan visibles
     para un profesional con quien tengas una cita vigente, y nunca reemplazan lo que
     converses con él durante la consulta.
   </p>
+{% endblock %}
+
+{% block guiones %}
+  <script src="{% static 'js/camara.js' %}?v={{ v_estaticos }}" defer></script>
 {% endblock %}

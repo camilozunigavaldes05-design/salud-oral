@@ -3,7 +3,7 @@ from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from .models import FichaClinica, Profesional, Usuario
+from .models import Especialidad, FichaClinica, Profesional, Region, Usuario
 
 
 class InicioSesionForm(forms.Form):
@@ -77,8 +77,14 @@ class RegistroProfesionalForm(RegistroPacienteForm):
         label="N.º de registro (Superintendencia de Salud)",
         max_length=20,
     )
-    especialidad = forms.CharField(label="Especialidad", max_length=80)
+    especialidad = forms.ChoiceField(label="Especialidad", choices=Especialidad.choices)
     centro = forms.CharField(label="Centro de atención", max_length=120)
+    region = forms.ChoiceField(
+        label="Región",
+        choices=[("", "Elige tu región")] + Region.choices,
+        required=False,
+        help_text="Es por donde el paciente te busca primero.",
+    )
     comuna = forms.CharField(label="Comuna", max_length=60)
     # Opcional para no frenar el registro, pero es lo que permite que el
     # paciente llegue sin preguntar. Si falta, el panel se lo recuerda.
@@ -108,26 +114,100 @@ class RegistroProfesionalForm(RegistroPacienteForm):
             registro=self.cleaned_data["registro"],
             especialidad=self.cleaned_data["especialidad"],
             centro=self.cleaned_data["centro"],
+            region=self.cleaned_data.get("region", ""),
             comuna=self.cleaned_data["comuna"],
             direccion=self.cleaned_data.get("direccion", ""),
         )
         return usuario
 
 
-class ConsultaForm(forms.ModelForm):
+class ConFotoDePerfil(forms.Form):
+    """Campos de foto, compartidos por el paciente y el profesional.
+
+    La foto no es un campo del modelo: lo que llega es un archivo y lo que
+    se guarda es una ruta. El procesado vive en `cuentas.retratos`, y acá
+    solo se traduce su error a un error de formulario.
+    """
+
+    ayuda_foto = "JPEG, PNG o WEBP de hasta 8 MB. Se recorta cuadrada."
+
+    foto = forms.FileField(
+        label="Tu foto",
+        required=False,
+        # accept="image/*" y no la lista de tipos: con tipos explícitos
+        # algunos Android esconden la cámara del selector, y iOS convierte
+        # HEIC a JPEG al subir solo cuando acepta imágenes en general.
+        # El servidor igual valida el formato de verdad, abriéndola.
+        widget=forms.FileInput(attrs={
+            "accept": "image/*",
+            "class": "visually-hidden",
+        }),
+    )
+    quitar_foto = forms.BooleanField(
+        label="Quitar mi foto actual",
+        required=False,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["foto"].help_text = self.ayuda_foto
+        # Es un retrato: la cámara que sirve es la frontal, porque hay que
+        # verse para encuadrarse. Lo lee la plantilla _tomar_foto.html.
+        self.fields["foto"].camara = "user"
+
+    def clean(self):
+        datos = super().clean()
+        if datos.get("foto") and datos.get("quitar_foto"):
+            raise ValidationError(
+                "O subes una foto nueva o quitas la que tienes, no las dos cosas."
+            )
+        return datos
+
+    def clean_foto(self):
+        """Deja en `self.retrato` el JPEG ya procesado, listo para guardar."""
+        from .retratos import RetratoInvalido, procesar
+
+        archivo = self.cleaned_data.get("foto")
+        self.retrato = None
+        if not archivo:
+            return archivo
+        try:
+            self.retrato = procesar(archivo.read())
+        except RetratoInvalido as error:
+            raise ValidationError(str(error))
+        return archivo
+
+
+class ConsultaForm(ConFotoDePerfil, forms.ModelForm):
     """Donde atiende el profesional. Lo edita solo el dueño de la cuenta."""
+
+    ayuda_foto = (
+        "JPEG, PNG o WEBP de hasta 8 MB. Se recorta cuadrada. "
+        "Es lo primero que ve el paciente al buscar hora."
+    )
+
+    # Un ModelForm pone los campos declarados al final; acá la foto va
+    # arriba, junto a la que el profesional está viendo en pantalla.
+    field_order = [
+        "foto", "quitar_foto",
+        "especialidad", "centro", "region", "comuna", "direccion", "como_llegar",
+    ]
 
     class Meta:
         model = Profesional
-        fields = ["centro", "comuna", "direccion", "como_llegar"]
+        fields = ["especialidad", "centro", "region", "comuna", "direccion", "como_llegar"]
         labels = {
+            "especialidad": "Especialidad",
             "centro": "Centro de atención",
+            "region": "Región",
             "comuna": "Comuna",
             "direccion": "Dirección",
             "como_llegar": "Cómo llegar",
         }
         help_texts = {
+            "especialidad": "Es por lo que el paciente te busca en el directorio.",
             "centro": "El nombre con el que lo conocen tus pacientes.",
+            "region": "Sin región no apareces cuando el paciente filtra por región.",
             "direccion": "Calle y número. Con esto el paciente abre la ruta en el mapa.",
             "como_llegar": "Opcional: piso, oficina, una seña para encontrarte.",
         }
@@ -139,8 +219,18 @@ class ConsultaForm(forms.ModelForm):
         }
 
 
-class FichaClinicaForm(forms.ModelForm):
+class FichaClinicaForm(ConFotoDePerfil, forms.ModelForm):
     """Lo que el paciente declara para que el profesional lo tenga a la vista."""
+
+    ayuda_foto = (
+        "JPEG, PNG o WEBP de hasta 8 MB. Se recorta cuadrada. Solo la ve el "
+        "profesional con quien tengas una cita vigente."
+    )
+
+    field_order = [
+        "foto", "quitar_foto",
+        "estatura_cm", "peso_kg", "molestias", "desde_cuando",
+    ]
 
     class Meta:
         model = FichaClinica

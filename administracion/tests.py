@@ -23,7 +23,7 @@ class AdministracionTests(TestCase):
             rol=Usuario.Rol.PROFESIONAL, estado=Usuario.Estado.PENDIENTE_VERIFICACION,
         )
         self.profesional = Profesional.objects.create(
-            usuario=usuario, registro="123", especialidad="Odontología",
+            usuario=usuario, registro="123", especialidad="GENERAL",
             centro="Clínica", comuna="Viña del Mar",
         )
         self.client.force_login(self.admin)
@@ -137,7 +137,7 @@ class AdministracionTests(TestCase):
                 {
                     "first_name": "Nico", "last_name": "Soto", "email": "nico@test.cl",
                     "password1": CLAVE, "password2": CLAVE, "registro": "999",
-                    "especialidad": "Periodoncia", "centro": "Centro", "comuna": "Valparaíso",
+                    "especialidad": "PERIODONCIA", "centro": "Centro", "comuna": "Valparaíso",
                 },
             )
         self.assertTrue(

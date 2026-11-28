@@ -104,7 +104,7 @@
 {% block columna %}
   <aside class="columna" aria-label="Mis datos para el profesional">
     <div class="ficha">
-      <span class="retrato" aria-hidden="true">{{ user.first_name|first|upper }}{{ user.last_name|first|upper }}</span>
+      {% include "_retrato.html" with persona=user tamano="grande" %}
       <h2>{{ user.first_name|capfirst }} {{ user.last_name|capfirst }}</h2>
       <p class="sub">{{ user.email }}</p>
     </div>

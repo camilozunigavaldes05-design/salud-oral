@@ -27,7 +27,7 @@
             </h2>
             <p class="body-6" style="color: var(--texto-suave);">
               {{ profesional.usuario.first_name|capfirst }} {{ profesional.usuario.last_name|capfirst }}
-              · {{ profesional.especialidad }}<br>
+              · {{ profesional.get_especialidad_display }}<br>
               {% if profesional.direccion %}{{ profesional.direccion }}, {% endif %}{{ profesional.centro }}, {{ profesional.comuna }}
             </p>
             {% include "_como_llegar.html" %}

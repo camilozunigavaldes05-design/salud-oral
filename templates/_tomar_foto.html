@@ -1,0 +1,46 @@
+{% load static %}
+{% comment %}
+Dos formas de dar una foto: tomarla con la cámara o elegir una que ya
+existe. Espera `campo` (un BoundField de archivo) cuyo `field.camara`
+diga qué cámara abrir ("user" = frontal, "environment" = trasera).
+
+**Son dos <input> de verdad con el mismo name, no JavaScript.** El
+atributo `capture` solo se lee cuando el navegador abre el selector, así
+que la única forma de ofrecer las dos opciones es tener un input con
+`capture` y otro sin él. Así funciona con JavaScript desactivado, que es
+justo la situación en que un paciente con un teléfono viejo más lo
+necesita.
+
+Los <input> van visualmente ocultos pero NO con `display:none`: siguen
+siendo enfocables con el teclado, y cada <label for> los activa al
+pulsarla. El navegador hace todo el trabajo.
+
+Django descarta las partes de archivo sin nombre, así que el input que el
+usuario no usó no pisa al que sí.
+{% endcomment %}
+<div class="tomar-foto" data-tomar-foto>
+  <label class="boton tomar-foto-boton" for="{{ campo.auto_id }}_camara">
+    <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-camera"></use></svg>
+    Tomar una foto
+  </label>
+  <input class="visually-hidden" type="file"
+         id="{{ campo.auto_id }}_camara"
+         name="{{ campo.html_name }}"
+         accept="image/*"
+         capture="{{ campo.field.camara }}">
+
+  <label class="boton boton-secundario tomar-foto-boton" for="{{ campo.auto_id }}">
+    <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-image-square"></use></svg>
+    Elegir una foto
+  </label>
+  {{ campo }}
+
+  {% comment %}
+  Con los input ocultos se pierde el "archivo.jpg" que el navegador
+  muestra al lado. Esto lo repone, y con JavaScript además la miniatura.
+  {% endcomment %}
+  <p class="tomar-foto-elegida" data-foto-elegida aria-live="polite"></p>
+  <figure class="vista-previa" data-foto-vista hidden>
+    <img src="" alt="Vista previa de la fotografía elegida">
+  </figure>
+</div>

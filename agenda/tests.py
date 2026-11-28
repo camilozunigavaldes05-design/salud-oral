@@ -23,7 +23,7 @@ def crear_profesional(email="pro@test.cl", verificado=True, registro="100"):
         email, CLAVE, first_name="Diego", last_name="Rojas", rol=Usuario.Rol.PROFESIONAL,
     )
     return Profesional.objects.create(
-        usuario=usuario, registro=registro, especialidad="Odontología general",
+        usuario=usuario, registro=registro, especialidad="GENERAL",
         centro="Clínica Viña", comuna="Viña del Mar", verificado=verificado,
     )
 
@@ -170,7 +170,10 @@ class HorariosTests(BaseAgendaTests):
 
     def test_rf08_ca01_bloque_valido_queda_disponible(self):
         respuesta = self.publicar()
-        self.assertRedirects(respuesta, reverse("agenda:mis_horarios"))
+        # Vuelve a la misma pantalla; el día y el paso viajan en la URL para
+        # no perder dónde estaba trabajando (ver test_al_publicar_vuelve_al_mismo_dia).
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertTrue(respuesta["Location"].startswith(reverse("agenda:mis_horarios")))
         nuevo = Horario.objects.latest("pk")
         self.assertEqual(nuevo.estado, Horario.Estado.DISPONIBLE)
         self.assertEqual(timezone.localtime(nuevo.inicio).hour, 10)
@@ -388,3 +391,334 @@ class HistorialProfesionalTests(BaseAgendaTests):
         otro = crear_profesional("otro@test.cl", registro="800")
         self.client.force_login(otro.usuario)
         self.assertEqual(self.client.get(self.url()).status_code, 404)
+
+
+class CalendarioTests(TestCase):
+    """Cálculo de fechas, sin tocar la base."""
+
+    def test_la_jornada_se_corta_en_franjas_enteras(self):
+        """Con paso de 45 la última termina a las 21:00, no se asoma más allá."""
+        from datetime import date
+
+        from .calendario import JORNADA_FIN, JORNADA_INICIO, franjas
+
+        dia = date(2030, 6, 12)
+        for paso, esperadas in ((30, 28), (45, 18), (60, 14)):
+            tramos = franjas(dia, paso)
+            self.assertEqual(len(tramos), esperadas, f"paso {paso}")
+            self.assertEqual(timezone.localtime(tramos[0][0]).time(), JORNADA_INICIO)
+            self.assertLessEqual(timezone.localtime(tramos[-1][1]).time(), JORNADA_FIN)
+
+    def test_el_paso_desconocido_cae_en_el_de_por_defecto(self):
+        from .calendario import PASO_POR_DEFECTO, paso_valido
+
+        for basura in ("7", "", None, "abc", "999", 0):
+            self.assertEqual(paso_valido(basura), PASO_POR_DEFECTO, repr(basura))
+        self.assertEqual(paso_valido("45"), 45)
+
+    def test_no_se_puede_navegar_a_meses_pasados(self):
+        """El mes mínimo es el actual: publicar hacia atrás no existe."""
+        from datetime import date
+
+        from .calendario import ancla_del_mes, mes
+
+        hoy = date(2030, 6, 12)
+        self.assertEqual(ancla_del_mes("2029-01", hoy), date(2030, 6, 1))
+        self.assertEqual(ancla_del_mes("2030-09", hoy), date(2030, 9, 1))
+        self.assertIsNone(mes(date(2030, 6, 1), hoy)["anterior"])
+        self.assertEqual(mes(date(2030, 7, 1), hoy)["anterior"], date(2030, 6, 1))
+
+    def test_una_url_rota_no_rompe_el_calendario(self):
+        from datetime import date
+
+        from .calendario import ancla_del_mes
+
+        hoy = date(2030, 6, 12)
+        for basura in ("no-es-fecha", "", None, "2030-99", "----"):
+            self.assertEqual(ancla_del_mes(basura, hoy), date(2030, 6, 1), repr(basura))
+
+    def test_la_grilla_son_semanas_completas_de_lunes_a_domingo(self):
+        from datetime import date
+
+        from .calendario import mes
+
+        grilla = mes(date(2030, 6, 1), date(2030, 6, 12))
+        for semana in grilla["semanas"]:
+            self.assertEqual(len(semana), 7)
+            self.assertEqual(semana[0].get("fecha").weekday(), 0)
+            self.assertEqual(semana[6].get("fecha").weekday(), 6)
+
+    def test_el_dia_pedido_no_puede_ser_de_ayer(self):
+        from datetime import date
+
+        from .calendario import dia_valido
+
+        hoy = date(2030, 6, 12)
+        self.assertEqual(dia_valido("2030-06-20", hoy), date(2030, 6, 20))
+        self.assertEqual(dia_valido("2030-06-12", hoy), hoy)
+        self.assertIsNone(dia_valido("2030-06-11", hoy))
+        self.assertIsNone(dia_valido("cualquier cosa", hoy))
+
+
+class PublicarPorFranjasTests(BaseAgendaTests):
+    """La grilla de horas: lo que el profesional usa ahora para publicar."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.profesional.usuario)
+        self.manana = (timezone.localtime() + timedelta(days=1)).date()
+        self.url = reverse("agenda:mis_horarios")
+        # BaseAgendaTests deja un bloque en "ahora + 24h", o sea mañana a
+        # esta misma hora. Si la suite corre a las 15:00 choca con las
+        # franjas que estas pruebas publican, y fallaban solo por la hora
+        # del día. Se mueve a las 06:00, antes de que empiece la jornada
+        # publicable: así no choca con ninguna franja, pero sigue siendo
+        # mañana y el calendario del mes en curso lo contiene.
+        self.horario.inicio = timezone.localtime().replace(
+            hour=6, minute=0, second=0, microsecond=0
+        ) + timedelta(days=1)
+        self.horario.fin = self.horario.inicio + timedelta(minutes=30)
+        self.horario.save()
+
+    def publicar(self, franjas, dia=None, paso="30"):
+        return self.client.post(
+            self.url,
+            {"fecha": (dia or self.manana).isoformat(), "paso": paso, "franjas": franjas},
+        )
+
+    def test_cada_franja_marcada_es_un_bloque(self):
+        antes = Horario.objects.filter(profesional=self.profesional).count()
+        self.publicar(["15:00", "15:30", "16:30"])
+        self.assertEqual(
+            Horario.objects.filter(profesional=self.profesional).count(), antes + 3
+        )
+
+    def test_las_franjas_marcadas_no_tienen_que_ser_seguidas(self):
+        """Lo que el rango no permitía: nadie atiende de corrido todo el día."""
+        self.publicar(["09:00", "17:00"])
+        # El bloque de BaseAgendaTests quedó mañana a las 06:00, así que
+        # cae en el mismo día y hay que excluirlo de la comparación.
+        horas = sorted(
+            timezone.localtime(h.inicio).strftime("%H:%M")
+            for h in Horario.objects.filter(
+                profesional=self.profesional, inicio__date=self.manana
+            ).exclude(pk=self.horario.pk)
+        )
+        self.assertEqual(horas, ["09:00", "17:00"])
+
+    def test_el_largo_del_bloque_sale_del_paso(self):
+        self.publicar(["09:00"], paso="60")
+        horario = Horario.objects.filter(
+            profesional=self.profesional, inicio__date=self.manana
+        ).latest("pk")
+        self.assertEqual((horario.fin - horario.inicio), timedelta(minutes=60))
+
+    def test_sin_marcar_nada_lo_dice(self):
+        respuesta = self.client.post(self.url, {"fecha": self.manana.isoformat(), "paso": "30"})
+        self.assertContains(respuesta, "Marca al menos una hora")
+
+    def test_los_dos_modos_a_la_vez_se_rechazan(self):
+        """Marcar y además escribir un rango es ambiguo: mejor preguntar."""
+        respuesta = self.client.post(self.url, {
+            "fecha": self.manana.isoformat(), "paso": "30",
+            "franjas": ["09:00"], "hora_inicio": "10:00", "hora_fin": "11:00",
+        })
+        self.assertContains(respuesta, "pero no las dos cosas")
+
+    def test_una_hora_fuera_de_la_jornada_no_es_una_opcion(self):
+        """Las opciones se declaran en el servidor: no sirve mandarlas por POST."""
+        self.publicar(["03:00"])
+        self.assertFalse(
+            Horario.objects.filter(profesional=self.profesional, inicio__hour=3).exists()
+        )
+
+    def test_una_franja_ya_publicada_no_se_ofrece(self):
+        self.publicar(["11:00"])
+        respuesta = self.client.get(f"{self.url}?dia={self.manana.isoformat()}&cada=30")
+        cuerpo = respuesta.content.decode()
+        self.assertNotIn('name="franjas" value="11:00"', cuerpo)
+        self.assertIn("franja-DISPONIBLE", cuerpo)
+
+    def test_una_franja_reservada_se_muestra_como_tal(self):
+        # El bloque de BaseAgendaTests quedó a las 06:00 y la grilla parte a
+        # las 07:00, así que no se vería: hace falta uno dentro de la jornada.
+        inicio = timezone.localtime().replace(
+            hour=11, minute=0, second=0, microsecond=0
+        ) + timedelta(days=1)
+        horario = Horario.objects.create(
+            profesional=self.profesional, inicio=inicio,
+            fin=inicio + timedelta(minutes=30),
+        )
+        self.crear_cita(horario)
+        self.client.force_login(self.profesional.usuario)
+        respuesta = self.client.get(
+            f"{self.url}?dia={inicio.date().isoformat()}&cada=30"
+        )
+        self.assertContains(respuesta, "franja-RESERVADO")
+
+    def test_al_publicar_vuelve_al_mismo_dia(self):
+        """El profesional sigue trabajando en ese día; perderlo es molesto."""
+        respuesta = self.publicar(["15:00"])
+        self.assertRedirects(
+            respuesta, f"{self.url}?dia={self.manana.isoformat()}&cada=30"
+        )
+
+    def test_el_calendario_cuenta_libres_y_reservadas_por_separado(self):
+        cita = self.crear_cita()
+        self.client.force_login(self.profesional.usuario)
+        otro = crear_horario(self.profesional, horas=48)
+        respuesta = self.client.get(self.url)
+        conteos = respuesta.context["mes"]
+        celdas = {
+            celda["fecha"]: celda
+            for semana in conteos["semanas"]
+            for celda in semana
+        }
+        dia_cita = timezone.localtime(cita.horario.inicio).date()
+        dia_libre = timezone.localtime(otro.inicio).date()
+        self.assertEqual(celdas[dia_cita]["reservados"], 1)
+        self.assertEqual(celdas[dia_libre]["libres"], 1)
+
+    def test_el_dia_pasado_en_la_url_cae_en_hoy(self):
+        ayer = (timezone.localtime() - timedelta(days=1)).date()
+        respuesta = self.client.get(f"{self.url}?dia={ayer.isoformat()}")
+        self.assertEqual(respuesta.context["dia"], timezone.localdate())
+
+    def test_la_pagina_no_imprime_plantilla_sin_procesar(self):
+        """Un comentario {# #} de varias líneas sale como texto en la página."""
+        cuerpo = self.client.get(self.url).content.decode()
+        self.assertNotIn("{#", cuerpo)
+        self.assertNotIn("{%", cuerpo)
+
+
+class FiltroDirectorioTests(TestCase):
+    """El paciente acota por dónde puede ir y por qué le duele."""
+
+    def setUp(self):
+        from cuentas.models import Especialidad, Region
+
+        self.Especialidad, self.Region = Especialidad, Region
+        self.paciente = crear_paciente()
+        self.client.force_login(self.paciente)
+        self.url = reverse("agenda:directorio")
+
+        self.endodoncista = self._profesional(
+            "endo@test.cl", "1", Especialidad.ENDODONCIA, Region.VALPARAISO, "Viña Del Mar"
+        )
+        self.ortodoncista = self._profesional(
+            "orto@test.cl", "2", Especialidad.ORTODONCIA, Region.VALPARAISO, "Valparaíso"
+        )
+        self.general = self._profesional(
+            "gen@test.cl", "3", Especialidad.GENERAL, Region.METROPOLITANA, "Providencia"
+        )
+
+    def _profesional(self, email, registro, especialidad, region, comuna):
+        usuario = Usuario.objects.create_user(
+            email, CLAVE, first_name="Luz", last_name=f"Soto{registro}",
+            rol=Usuario.Rol.PROFESIONAL,
+        )
+        return Profesional.objects.create(
+            usuario=usuario, registro=registro, especialidad=especialidad,
+            centro="Centro", region=region, comuna=comuna, verificado=True,
+        )
+
+    def _hora(self, profesional, dias=1, hora=10):
+        inicio = (timezone.localtime() + timedelta(days=dias)).replace(
+            hour=hora, minute=0, second=0, microsecond=0
+        )
+        return Horario.objects.create(
+            profesional=profesional, inicio=inicio, fin=inicio + timedelta(minutes=30)
+        )
+
+    def listados(self, **filtros):
+        respuesta = self.client.get(self.url, filtros)
+        return list(respuesta.context["profesionales"])
+
+    def test_sin_filtros_salen_todos_los_que_tienen_horas(self):
+        for pro in (self.endodoncista, self.ortodoncista, self.general):
+            self._hora(pro)
+        self.assertEqual(len(self.listados()), 3)
+
+    def test_filtra_por_especialidad(self):
+        for pro in (self.endodoncista, self.ortodoncista, self.general):
+            self._hora(pro)
+        encontrados = self.listados(especialidad=self.Especialidad.ENDODONCIA)
+        self.assertEqual(encontrados, [self.endodoncista])
+
+    def test_filtra_por_region(self):
+        for pro in (self.endodoncista, self.ortodoncista, self.general):
+            self._hora(pro)
+        encontrados = self.listados(region=self.Region.METROPOLITANA)
+        self.assertEqual(encontrados, [self.general])
+
+    def test_filtra_por_comuna(self):
+        for pro in (self.endodoncista, self.ortodoncista, self.general):
+            self._hora(pro)
+        self.assertEqual(self.listados(comuna="Providencia"), [self.general])
+
+    def test_la_comuna_no_distingue_mayusculas(self):
+        """La guardamos normalizada, pero la URL puede venir de cualquier lado."""
+        self._hora(self.general)
+        self.assertEqual(self.listados(comuna="pRoViDeNcIa"), [self.general])
+
+    def test_filtra_por_tramo_del_dia(self):
+        self._hora(self.endodoncista, hora=9)
+        self._hora(self.ortodoncista, hora=15)
+        self._hora(self.general, hora=20)
+        self.assertEqual(self.listados(tramo="MANANA"), [self.endodoncista])
+        self.assertEqual(self.listados(tramo="TARDE"), [self.ortodoncista])
+        self.assertEqual(self.listados(tramo="NOCHE"), [self.general])
+
+    def test_filtra_por_plazo(self):
+        self._hora(self.endodoncista, dias=1)
+        self._hora(self.general, dias=20)
+        self.assertEqual(self.listados(plazo="3"), [self.endodoncista])
+        self.assertEqual(len(self.listados(plazo="30")), 2)
+
+    def test_los_filtros_se_combinan(self):
+        """Dos filtros acotan más que uno: es una intersección, no una unión."""
+        self._hora(self.endodoncista, hora=9)
+        self._hora(self.ortodoncista, hora=9)
+        encontrados = self.listados(
+            region=self.Region.VALPARAISO,
+            especialidad=self.Especialidad.ORTODONCIA,
+            tramo="MANANA",
+        )
+        self.assertEqual(encontrados, [self.ortodoncista])
+
+    def test_un_profesional_sin_horas_no_aparece_aunque_calce(self):
+        """El directorio es de quien puede atender, no de quien existe."""
+        self.assertEqual(self.listados(especialidad=self.Especialidad.ENDODONCIA), [])
+
+    def test_sin_resultados_ofrece_ampliar_y_no_volver_al_inicio(self):
+        self._hora(self.endodoncista)
+        respuesta = self.client.get(self.url, {"especialidad": self.Especialidad.PERIODONCIA})
+        self.assertContains(respuesta, "Ningún profesional coincide")
+        self.assertContains(respuesta, "Ver todos los profesionales")
+
+    def test_el_vacio_sin_filtros_dice_otra_cosa(self):
+        """Nadie disponible y nada que coincida son dos problemas distintos."""
+        respuesta = self.client.get(self.url)
+        self.assertContains(respuesta, "no hay profesionales con horas disponibles")
+        self.assertNotContains(respuesta, "Ningún profesional coincide")
+
+    def test_un_filtro_con_basura_no_rompe_la_pagina(self):
+        self._hora(self.endodoncista)
+        respuesta = self.client.get(self.url, {"region": "NARNIA", "tramo": "<script>"})
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_solo_se_ofrecen_comunas_donde_hay_alguien(self):
+        from .filtros import comunas_con_profesionales
+
+        self.assertEqual(
+            comunas_con_profesionales(), ["Providencia", "Valparaíso", "Viña Del Mar"]
+        )
+
+    def test_la_comuna_se_guarda_normalizada(self):
+        """Sin esto el desplegable muestra la misma comuna escrita de tres formas."""
+        pro = self._profesional(
+            "otro@test.cl", "9", self.Especialidad.GENERAL,
+            self.Region.VALPARAISO, "  villa   ALEMANA  ",
+        )
+        pro.refresh_from_db()
+        self.assertEqual(pro.comuna, "Villa Alemana")

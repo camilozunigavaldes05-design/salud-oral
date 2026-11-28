@@ -10,16 +10,22 @@
   </a>
 
   <section class="tarjeta">
-    <header class="panel-saludo">
+    <header class="encabezado-profesional">
+      {% include "_retrato.html" with persona=profesional.usuario tamano="grande" %}
       <div>
         <h1>{{ profesional.usuario.first_name|capfirst }} {{ profesional.usuario.last_name|capfirst }}</h1>
         <p class="fecha">
-          {{ profesional.especialidad|capfirst }} · {{ profesional.centro|capfirst }}, {{ profesional.comuna|capfirst }}
+          {{ profesional.get_especialidad_display }} · {{ profesional.centro|capfirst }}, {{ profesional.comuna|capfirst }}
         </p>
+        <span class="estado estado-ACTIVA">Registro verificado</span>
       </div>
     </header>
 
     {% include "_ubicacion.html" %}
+
+    {% if profesional.enlace_mapa_incrustado %}
+      {% include "_mapa.html" %}
+    {% endif %}
 
     <p class="aviso" style="margin-top: var(--s-200);">
       Al elegir una hora, la guardamos para ti durante <strong>15 minutos</strong>

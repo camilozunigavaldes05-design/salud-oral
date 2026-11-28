@@ -99,7 +99,7 @@ class RegistroTests(TestCase):
         datos = self.datos_paciente(
             email="pro@test.cl",
             registro="123456",
-            especialidad="Odontología general",
+            especialidad="GENERAL",
             centro="Clínica Viña",
             comuna="Viña del Mar",
         )
@@ -169,7 +169,7 @@ class InicioSesionTests(TestCase):
         Profesional.objects.create(
             usuario=usuario,
             registro="1",
-            especialidad="Odontología",
+            especialidad="GENERAL",
             centro="Centro",
             comuna="Viña del Mar",
         )
@@ -187,7 +187,7 @@ class InicioSesionTests(TestCase):
         Profesional.objects.create(
             usuario=usuario,
             registro="2",
-            especialidad="Odontología",
+            especialidad="GENERAL",
             centro="Centro",
             comuna="Viña del Mar",
         )
@@ -279,7 +279,7 @@ class FichaVisibleParaElProfesionalTests(TestCase):
         self.profesional = Profesional.objects.create(
             usuario=usuario,
             registro="99",
-            especialidad="Odontología",
+            especialidad="GENERAL",
             centro="Centro",
             comuna="Viña del Mar",
             verificado=True,
@@ -314,7 +314,7 @@ class FichaVisibleParaElProfesionalTests(TestCase):
         Profesional.objects.create(
             usuario=otro,
             registro="100",
-            especialidad="Odontología",
+            especialidad="GENERAL",
             centro="Otro",
             comuna="Valparaíso",
             verificado=True,
@@ -330,7 +330,7 @@ class UbicacionDeLaConsultaTests(TestCase):
     def crear(self, **cambios):
         datos = {
             "registro": "999",
-            "especialidad": "Odontología",
+            "especialidad": "GENERAL",
             "centro": "Clínica Viña",
             "comuna": "Viña del Mar",
         }
@@ -385,7 +385,7 @@ class MiConsultaTests(TestCase):
         self.profesional = Profesional.objects.create(
             usuario=usuario,
             registro="555",
-            especialidad="Odontología",
+            especialidad="GENERAL",
             centro="Clínica Viña",
             comuna="Viña del Mar",
             verificado=True,
@@ -394,15 +394,20 @@ class MiConsultaTests(TestCase):
         self.url = reverse("cuentas:mi_consulta")
 
     def test_el_profesional_guarda_donde_atiende(self):
-        respuesta = self.client.post(
-            self.url,
-            {
-                "centro": "Clínica Viña",
-                "comuna": "Viña del Mar",
-                "direccion": "Av. Libertad 1348",
-                "como_llegar": "Piso 3, oficina 302",
-            },
-        )
+        from unittest.mock import patch
+
+        # Nunca se llama a Nominatim de verdad desde una prueba.
+        with patch("cuentas.geocodificacion.coordenadas", return_value=None):
+            respuesta = self.client.post(
+                self.url,
+                {
+                    "especialidad": "GENERAL",
+                    "centro": "Clínica Viña",
+                    "comuna": "Viña del Mar",
+                    "direccion": "Av. Libertad 1348",
+                    "como_llegar": "Piso 3, oficina 302",
+                },
+            )
         self.assertRedirects(respuesta, reverse("cuentas:inicio"))
         self.profesional.refresh_from_db()
         self.assertEqual(self.profesional.direccion, "Av. Libertad 1348")
@@ -435,7 +440,7 @@ class ComoLlegarEnLasPaginasTests(TestCase):
         self.profesional = Profesional.objects.create(
             usuario=pro,
             registro="777",
-            especialidad="Odontología",
+            especialidad="GENERAL",
             centro="Clínica Viña",
             comuna="Viña del Mar",
             verificado=True,
@@ -473,3 +478,411 @@ class ComoLlegarEnLasPaginasTests(TestCase):
         self.profesional.save()
         respuesta = self.client.get(reverse("cuentas:inicio"))
         self.assertContains(respuesta, 'rel="noopener noreferrer"')
+
+
+def _imagen_de_prueba(ancho=900, alto=600, formato="JPEG", con_gps=True):
+    """Un JPEG real, apaisado y con coordenadas GPS en el EXIF."""
+    import io as _io
+
+    from PIL import Image
+
+    imagen = Image.new("RGB", (ancho, alto), (120, 160, 200))
+    datos = _io.BytesIO()
+    if con_gps and formato == "JPEG":
+        exif = Image.Exif()
+        # 34853 es el bloque GPS: latitud y longitud de donde se tomó la foto.
+        exif[34853] = {1: "S", 2: (33.0, 2.0, 46.0), 3: "W", 4: (71.0, 36.0, 32.0)}
+        imagen.save(datos, format=formato, exif=exif)
+    else:
+        imagen.save(datos, format=formato)
+    return datos.getvalue()
+
+
+class RetratoTests(TestCase):
+    """El procesado de la foto de perfil."""
+
+    def test_la_foto_queda_cuadrada_y_del_tamano_acordado(self):
+        import io as _io
+
+        from PIL import Image
+
+        from .retratos import LADO, procesar
+
+        with Image.open(_io.BytesIO(procesar(_imagen_de_prueba()))) as salida:
+            self.assertEqual(salida.size, (LADO, LADO))
+            self.assertEqual(salida.format, "JPEG")
+
+    def test_se_borra_el_exif_con_las_coordenadas_gps(self):
+        """Una foto de teléfono trae dónde se tomó; eso no viaja al paciente."""
+        import io as _io
+
+        from PIL import Image
+
+        from .retratos import procesar
+
+        original = _imagen_de_prueba(con_gps=True)
+        with Image.open(_io.BytesIO(original)) as antes:
+            self.assertIn(34853, antes.getexif(), "la foto de prueba debía traer GPS")
+
+        with Image.open(_io.BytesIO(procesar(original))) as despues:
+            self.assertNotIn(34853, despues.getexif())
+
+    def test_un_archivo_que_no_es_imagen_se_rechaza(self):
+        from .retratos import RetratoInvalido, procesar
+
+        with self.assertRaises(RetratoInvalido):
+            procesar(b"esto es un txt con otro nombre")
+
+    def test_una_imagen_enorme_se_rechaza_por_peso(self):
+        from .retratos import TAMANO_MAXIMO, RetratoInvalido, procesar
+
+        with self.assertRaises(RetratoInvalido) as caja:
+            procesar(b"x" * (TAMANO_MAXIMO + 1))
+        self.assertIn("8 MB", str(caja.exception))
+
+    def test_acepta_png_y_lo_convierte_a_jpeg(self):
+        import io as _io
+
+        from PIL import Image
+
+        from .retratos import procesar
+
+        png = _imagen_de_prueba(formato="PNG", con_gps=False)
+        with Image.open(_io.BytesIO(procesar(png))) as salida:
+            self.assertEqual(salida.format, "JPEG")
+
+
+class GeocodificacionTests(TestCase):
+    """Nunca se llama a Nominatim de verdad: se simula la respuesta."""
+
+    def test_devuelve_las_coordenadas_de_la_respuesta(self):
+        from unittest.mock import patch
+
+        from . import geocodificacion
+
+        respuesta = b'[{"lat": "-33.0449", "lon": "-71.6057"}]'
+        with patch.object(geocodificacion.urllib.request, "urlopen") as llamada:
+            llamada.return_value.__enter__.return_value.read.return_value = respuesta
+            self.assertEqual(
+                geocodificacion.coordenadas("Av. Brasil 2950, Valparaíso"),
+                (-33.0449, -71.6057),
+            )
+
+    def test_si_no_encuentra_la_direccion_devuelve_none(self):
+        from unittest.mock import patch
+
+        from . import geocodificacion
+
+        with patch.object(geocodificacion.urllib.request, "urlopen") as llamada:
+            llamada.return_value.__enter__.return_value.read.return_value = b"[]"
+            self.assertIsNone(geocodificacion.coordenadas("Calle Que No Existe 1"))
+
+    def test_si_el_servicio_falla_devuelve_none_y_no_revienta(self):
+        """Que OSM esté caído no puede tumbar el guardado del profesional."""
+        from unittest.mock import patch
+
+        from . import geocodificacion
+
+        with patch.object(
+            geocodificacion.urllib.request, "urlopen", side_effect=TimeoutError
+        ):
+            self.assertIsNone(geocodificacion.coordenadas("Av. Brasil 2950"))
+
+    def test_una_direccion_vacia_no_gasta_una_consulta(self):
+        from unittest.mock import patch
+
+        from . import geocodificacion
+
+        with patch.object(geocodificacion.urllib.request, "urlopen") as llamada:
+            self.assertIsNone(geocodificacion.coordenadas("   "))
+            llamada.assert_not_called()
+
+
+class MapaDelProfesionalTests(TestCase):
+    def crear(self, **cambios):
+        datos = {
+            "registro": "321",
+            "especialidad": "GENERAL",
+            "centro": "Clínica Viña",
+            "comuna": "Viña del Mar",
+            "direccion": "Av. Libertad 1348",
+        }
+        datos.update(cambios)
+        return Profesional(usuario=Usuario(first_name="Luz", last_name="Soto"), **datos)
+
+    def test_sin_coordenadas_no_hay_mapa(self):
+        self.assertEqual(self.crear().enlace_mapa_incrustado, "")
+
+    def test_con_coordenadas_el_mapa_apunta_a_openstreetmap(self):
+        pro = self.crear(latitud=-33.0449, longitud=-71.6057)
+        enlace = pro.enlace_mapa_incrustado
+        self.assertIn("openstreetmap.org/export/embed.html", enlace)
+        self.assertIn("marker=-33.0449%2C-71.6057", enlace)
+        self.assertIn("bbox=", enlace)
+
+    def test_con_coordenadas_la_ruta_usa_el_punto_exacto(self):
+        """Lo que elimina que Maps interprete mal el texto de la dirección."""
+        pro = self.crear(latitud=-33.0449, longitud=-71.6057)
+        self.assertIn("destination=-33.0449%2C-71.6057", pro.enlace_mapa)
+
+    def test_sin_coordenadas_la_ruta_cae_al_texto(self):
+        self.assertIn("Libertad", self.crear().enlace_mapa)
+
+    def test_las_iniciales_salen_del_nombre(self):
+        """Viven en Usuario, no en Profesional: el paciente también tiene cara."""
+        self.assertEqual(self.crear().usuario.iniciales, "LS")
+        self.assertEqual(Usuario(first_name="ana", last_name="pérez").iniciales, "AP")
+        # Una cuenta a medio llenar no debe romper el círculo del retrato.
+        self.assertEqual(Usuario(first_name="Ana", last_name="").iniciales, "A")
+        self.assertEqual(Usuario(first_name="", last_name="").iniciales, "")
+
+
+class SubirRetratoTests(TestCase):
+    """El recorrido completo: el profesional sube la foto y el paciente la ve."""
+
+    def setUp(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.SimpleUploadedFile = SimpleUploadedFile
+        usuario = crear_paciente("pro@test.cl", rol=Usuario.Rol.PROFESIONAL)
+        self.profesional = Profesional.objects.create(
+            usuario=usuario,
+            registro="888",
+            especialidad="GENERAL",
+            centro="Clínica Viña",
+            comuna="Viña del Mar",
+            verificado=True,
+        )
+        self.client.force_login(usuario)
+        self.url = reverse("cuentas:mi_consulta")
+
+    def tearDown(self):
+        from .retratos import eliminar
+
+        self.profesional.usuario.refresh_from_db()
+        eliminar(self.profesional.usuario.retrato)
+
+    def datos(self, **cambios):
+        base = {
+            "especialidad": "GENERAL",
+            "centro": "Clínica Viña",
+            "region": "VALPARAISO",
+            "comuna": "Viña del Mar",
+            "direccion": "",
+            "como_llegar": "",
+        }
+        base.update(cambios)
+        return base
+
+    def archivo(self, nombre="foto.jpg", tipo="image/jpeg"):
+        return self.SimpleUploadedFile(nombre, _imagen_de_prueba(), content_type=tipo)
+
+    def test_la_foto_se_guarda_y_el_profesional_queda_con_retrato(self):
+        respuesta = self.client.post(self.url, self.datos(foto=self.archivo()))
+        self.assertRedirects(respuesta, reverse("cuentas:inicio"))
+        self.profesional.usuario.refresh_from_db()
+        self.assertTrue(self.profesional.usuario.retrato.startswith("retratos/"))
+
+    def test_un_archivo_que_no_es_imagen_no_se_guarda(self):
+        falsa = self.SimpleUploadedFile(
+            "virus.jpg", b"no soy una imagen", content_type="image/jpeg"
+        )
+        respuesta = self.client.post(self.url, self.datos(foto=falsa))
+        self.assertContains(respuesta, "no es una imagen válida")
+        self.profesional.usuario.refresh_from_db()
+        self.assertEqual(self.profesional.usuario.retrato, "")
+
+    def test_el_paciente_puede_ver_la_foto(self):
+        self.client.post(self.url, self.datos(foto=self.archivo()))
+        self.client.force_login(crear_paciente("pac@test.cl"))
+        respuesta = self.client.get(
+            reverse("cuentas:retrato", args=[self.profesional.usuario.pk])
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta["Content-Type"], "image/jpeg")
+
+    def test_la_foto_del_profesional_si_se_cachea(self):
+        """Al revés que las fotos de evaluación, que van con no-store."""
+        # private: la cachea el navegador del paciente, no un proxy compartido.
+        self.client.post(self.url, self.datos(foto=self.archivo()))
+        self.client.force_login(crear_paciente("pac2@test.cl"))
+        respuesta = self.client.get(
+            reverse("cuentas:retrato", args=[self.profesional.usuario.pk])
+        )
+        self.assertIn("max-age", respuesta["Cache-Control"])
+
+    def test_sin_sesion_no_se_ve_la_foto(self):
+        self.client.post(self.url, self.datos(foto=self.archivo()))
+        self.client.logout()
+        respuesta = self.client.get(
+            reverse("cuentas:retrato", args=[self.profesional.usuario.pk])
+        )
+        self.assertEqual(respuesta.status_code, 302)
+
+    def test_un_profesional_sin_verificar_no_expone_su_foto(self):
+        """No está en el directorio, así que su cara tampoco es pública."""
+        self.client.post(self.url, self.datos(foto=self.archivo()))
+        self.profesional.verificado = False
+        self.profesional.save()
+        self.client.force_login(crear_paciente("pac3@test.cl"))
+        respuesta = self.client.get(
+            reverse("cuentas:retrato", args=[self.profesional.usuario.pk])
+        )
+        self.assertEqual(respuesta.status_code, 404)
+
+    def test_quitar_la_foto_la_borra(self):
+        self.client.post(self.url, self.datos(foto=self.archivo()))
+        self.client.post(self.url, self.datos(quitar_foto="on"))
+        self.profesional.usuario.refresh_from_db()
+        self.assertEqual(self.profesional.usuario.retrato, "")
+
+    def test_subir_y_quitar_a_la_vez_es_ambiguo(self):
+        respuesta = self.client.post(
+            self.url, self.datos(foto=self.archivo(), quitar_foto="on")
+        )
+        self.assertContains(respuesta, "no las dos cosas")
+
+    def test_guardar_la_direccion_pide_las_coordenadas_una_sola_vez(self):
+        from unittest.mock import patch
+
+        with patch("cuentas.geocodificacion.coordenadas", return_value=(-33.0, -71.6)) as geo:
+            self.client.post(self.url, self.datos(direccion="Av. Libertad 1348"))
+            self.assertEqual(geo.call_count, 1)
+            # Guardar de nuevo sin cambiar el lugar no vuelve a consultar.
+            self.client.post(self.url, self.datos(direccion="Av. Libertad 1348"))
+            self.assertEqual(geo.call_count, 1)
+
+        self.profesional.refresh_from_db()
+        self.assertEqual(self.profesional.latitud, -33.0)
+
+    def test_si_el_geocodificador_falla_los_datos_igual_se_guardan(self):
+        """Perder el mapa es molesto; perder lo que escribió el profesional, no."""
+        from unittest.mock import patch
+
+        with patch("cuentas.geocodificacion.coordenadas", return_value=None):
+            respuesta = self.client.post(
+                self.url, self.datos(direccion="Calle Inventada 999"), follow=True
+            )
+
+        self.profesional.refresh_from_db()
+        self.assertEqual(self.profesional.direccion, "Calle Inventada 999")
+        self.assertIsNone(self.profesional.latitud)
+        self.assertContains(respuesta, "no pudimos ubicar esa dirección")
+
+
+class PaginasDeErrorTests(TestCase):
+    """Un 403 no puede ser un callejón sin salida."""
+
+    def test_el_profesional_que_cae_en_una_pagina_de_paciente_entiende_por_que(self):
+        """El caso real: cambió de cuenta y volvió con el botón «atrás»."""
+        usuario = crear_paciente("pro@test.cl", rol=Usuario.Rol.PROFESIONAL)
+        Profesional.objects.create(
+            usuario=usuario, registro="404", especialidad="GENERAL",
+            centro="Centro", comuna="Valparaíso", verificado=True,
+        )
+        self.client.force_login(usuario)
+        respuesta = self.client.get(reverse("agenda:directorio"))
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertContains(
+            respuesta, "esta página es de los pacientes", status_code=403
+        )
+        self.assertContains(respuesta, "Ir a mi inicio", status_code=403)
+
+    def test_el_paciente_que_cae_en_una_pagina_de_profesional_tambien(self):
+        self.client.force_login(crear_paciente("pac@test.cl"))
+        respuesta = self.client.get(reverse("agenda:mis_horarios"))
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertContains(
+            respuesta, "esta página es de los profesionales", status_code=403
+        )
+
+    def test_la_pagina_de_error_no_revienta_sin_sesion(self):
+        """Si 403.html fallara al renderizar, el usuario vería un 500."""
+        from django.template.loader import get_template
+
+        for plantilla in ("403.html", "404.html"):
+            html = get_template(plantilla).render(
+                {"user": None, "avisos_sin_leer": 0, "avisos_recientes": []}
+            )
+            self.assertIn("Ir a mi inicio", html, plantilla)
+
+
+class AlmacenamientoTests(TestCase):
+    """El backend que decide entre el disco y Supabase.
+
+    Ninguna de estas pruebas toca Supabase: la configuración lo apaga
+    cuando corre la suite, y eso mismo se comprueba acá, porque olvidarlo
+    significaría borrar fotos de pacientes reales.
+    """
+
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        from django.test import override_settings
+
+        self.carpeta = tempfile.mkdtemp()
+        ajustes = override_settings(ALMACENAMIENTO_PRIVADO=self.carpeta)
+        ajustes.enable()
+        self.addCleanup(ajustes.disable)
+        self.addCleanup(shutil.rmtree, self.carpeta, ignore_errors=True)
+
+    def test_la_suite_nunca_escribe_en_supabase(self):
+        """La red de seguridad: si esto falla, las pruebas tocan el bucket real."""
+        from django.conf import settings
+
+        from config.almacenamiento import donde_guarda
+
+        self.assertEqual(settings.SUPABASE_SERVICE_KEY, "")
+        self.assertEqual(donde_guarda(), "disco local")
+
+    def test_guarda_lee_y_borra_en_el_disco(self):
+        from config.almacenamiento import eliminar, guardar, leer
+
+        ruta = guardar("retratos/9/x.jpg", b"unos bytes", "image/jpeg")
+        self.assertEqual(leer(ruta), b"unos bytes")
+        eliminar(ruta)
+        with self.assertRaises(FileNotFoundError):
+            leer(ruta)
+
+    def test_borrar_lo_que_ya_no_esta_no_es_un_error(self):
+        """El objetivo era que no estuviera, y no está."""
+        from config.almacenamiento import eliminar
+
+        eliminar("retratos/9/no-existe.jpg")
+        eliminar("")
+
+    def test_leer_algo_inexistente_levanta_el_error_que_las_vistas_esperan(self):
+        """Las vistas traducen FileNotFoundError a un 404."""
+        from config.almacenamiento import leer
+
+        with self.assertRaises(FileNotFoundError):
+            leer("retratos/9/jamas.jpg")
+
+    def test_elige_supabase_solo_si_estan_las_dos_credenciales(self):
+        from django.test import override_settings
+
+        from config.almacenamiento import donde_guarda
+
+        casos = [
+            ("", "", "disco local"),
+            ("https://x.supabase.co", "", "disco local"),
+            ("", "clave", "disco local"),
+            ("https://x.supabase.co", "clave", "Supabase Storage"),
+        ]
+        for url, clave, esperado in casos:
+            with override_settings(SUPABASE_URL=url, SUPABASE_SERVICE_KEY=clave):
+                self.assertEqual(donde_guarda(), esperado, f"{url!r} {clave!r}")
+
+    def test_la_ruta_conserva_las_carpetas_en_la_url(self):
+        """Si las barras se escaparan, Supabase vería un nombre con %2F."""
+        from django.test import override_settings
+
+        from config import almacenamiento
+
+        with override_settings(
+            SUPABASE_URL="https://x.supabase.co", SUPABASE_BUCKET="balde"
+        ):
+            url = almacenamiento._url("retratos/9/ab cd.jpg")
+        self.assertIn("/storage/v1/object/balde/retratos/9/", url)
+        self.assertIn("ab%20cd.jpg", url)

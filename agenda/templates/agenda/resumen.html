@@ -9,7 +9,7 @@
     {% with horario=bloqueo.horario profesional=bloqueo.horario.profesional %}
       <dl class="datos-cita">
         <dt>Profesional</dt>
-        <dd>{{ profesional.usuario.first_name }} {{ profesional.usuario.last_name }} · {{ profesional.especialidad }}</dd>
+        <dd>{{ profesional.usuario.first_name }} {{ profesional.usuario.last_name }} · {{ profesional.get_especialidad_display }}</dd>
         <dt>Lugar</dt>
         <dd>{% include "_ubicacion.html" %}</dd>
         <dt>Fecha y hora</dt>

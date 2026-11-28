@@ -44,13 +44,10 @@
       <div class="campo">
         {{ form.imagen.errors }}
         <label for="{{ form.imagen.id_for_label }}">{{ form.imagen.label }}</label>
-        {{ form.imagen }}
+        {% include "_tomar_foto.html" with campo=form.imagen %}
         {% if form.imagen.help_text %}
           <div class="ayuda" id="{{ form.imagen.auto_id }}_helptext">{{ form.imagen.help_text }}</div>
         {% endif %}
-        <figure class="vista-previa" id="vista-previa" hidden>
-          <img src="" alt="Vista previa de la fotografía seleccionada">
-        </figure>
       </div>
 
       <div class="campo">
@@ -74,5 +71,6 @@
 {% endblock %}
 
 {% block guiones %}
+  <script src="{% static 'js/camara.js' %}?v={{ v_estaticos }}" defer></script>
   <script src="{% static 'js/evaluacion.js' %}?v={{ v_estaticos }}" defer></script>
 {% endblock %}

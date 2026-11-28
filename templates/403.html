@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block titulo %}Sección no disponible{% endblock %}
+
+{% comment %}
+Django usa esta plantilla cuando una vista levanta PermissionDenied, que
+es lo que hace `requiere_rol`.
+
+El caso típico no es un intento de colarse: es alguien que cambió de
+cuenta y volvió con el botón «atrás» a una página del rol anterior. Por
+eso el texto no acusa, explica de quién es la sección y ofrece la salida.
+{% endcomment %}
+{% block contenido %}
+  <div class="vacio" style="padding-top: var(--s-600);">
+    <span class="icono-circulo" aria-hidden="true">
+      <svg class="icono-grande" aria-hidden="true">
+        <use href="{% static 'img/iconos.svg' %}#i-warning-circle"></use>
+      </svg>
+    </span>
+
+    <h1 class="heading-4">Esta sección no es para tu cuenta</h1>
+
+    <p class="body-6">
+      {% if user.rol == "PROFESIONAL" %}
+        Estás con tu cuenta de profesional, y esta página es de los pacientes.
+        Si llegaste con el botón «atrás» después de cambiar de cuenta, es eso.
+      {% elif user.rol == "PACIENTE" %}
+        Estás con tu cuenta de paciente, y esta página es de los profesionales.
+      {% elif user.rol == "ADMINISTRADOR" %}
+        Estás con tu cuenta de administrador, y esta página es de pacientes
+        o profesionales.
+      {% else %}
+        Tu cuenta no tiene acceso a esta página.
+      {% endif %}
+    </p>
+
+    <div class="acciones">
+      <a class="boton" href="{% url 'cuentas:inicio' %}">Ir a mi inicio</a>
+      {% if user.rol == "PROFESIONAL" %}
+        <a class="boton boton-secundario" href="{% url 'agenda:mis_horarios' %}">
+          Mis horarios
+        </a>
+      {% elif user.rol == "PACIENTE" %}
+        <a class="boton boton-secundario" href="{% url 'agenda:directorio' %}">
+          Agendar una cita
+        </a>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

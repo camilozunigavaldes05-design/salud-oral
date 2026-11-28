@@ -3,12 +3,15 @@ from itertools import groupby
 from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from cuentas.models import Profesional, Usuario
 from cuentas.permisos import profesional_verificado, requiere_rol
 
+from .calendario import PASOS, ancla_del_mes, dia_valido, franjas, mes, paso_valido
+from .filtros import FiltroDirectorioForm
 from .forms import CancelarCitaForm, HorarioForm, ReprogramarCitaForm
 from .models import BloqueoTemporal, Cita, Horario
 from .servicios import (
@@ -39,10 +42,19 @@ def _por_dia(horarios):
 
 @solo_pacientes
 def directorio(request):
+    """Directorio con filtros. Sin filtros se ve todo, como antes."""
+    filtro = FiltroDirectorioForm(request.GET or None)
+    profesionales = profesionales_disponibles(filtro)
     return render(
         request,
         "agenda/directorio.html",
-        {"profesionales": profesionales_disponibles()},
+        {
+            "profesionales": profesionales,
+            "filtro": filtro,
+            "total": profesionales.count(),
+            "hay_filtros": filtro.activos > 0,
+            "consulta": filtro.como_consulta(),
+        },
     )
 
 
@@ -124,8 +136,19 @@ def mis_citas(request):
 
 @profesional_verificado
 def mis_horarios(request):
+    """Calendario del mes, grilla de horas del dia elegido y lo publicado.
+
+    El dia, el mes y el largo de la franja viajan por la URL para que el
+    estado de la pantalla se pueda compartir y recargar. Al publicar se
+    vuelve al mismo dia, que es donde el profesional sigue trabajando.
+    """
     profesional = request.user.profesional
-    form = HorarioForm(request.POST or None)
+    hoy = timezone.localdate()
+
+    paso = paso_valido(request.POST.get("paso") or request.GET.get("cada"))
+    dia = dia_valido(request.POST.get("fecha") or request.GET.get("dia"), hoy) or hoy
+
+    form = HorarioForm(request.POST or None, paso=paso)
     if request.method == "POST" and form.is_valid():
         try:
             creados = crear_horarios(profesional, form.bloques)
@@ -135,9 +158,9 @@ def mis_horarios(request):
             cantidad = len(creados)
             messages.success(
                 request,
-                "Se publicó 1 bloque." if cantidad == 1 else f"Se publicaron {cantidad} bloques.",
+                "Se publicó 1 hora." if cantidad == 1 else f"Se publicaron {cantidad} horas.",
             )
-            return redirect("agenda:mis_horarios")
+            return redirect(f"{reverse('agenda:mis_horarios')}?dia={dia}&cada={paso}")
 
     horarios = (
         Horario.objects.filter(profesional=profesional, fin__gt=timezone.now())
@@ -149,11 +172,67 @@ def mis_horarios(request):
             (cita for cita in horario.citas.all() if cita.estado in ESTADOS_VIGENTES),
             None,
         )
+
+    del_dia = [h for h in horarios if timezone.localtime(h.inicio).date() == dia]
     return render(
         request,
         "agenda/mis_horarios.html",
-        {"form": form, "dias": _por_dia(horarios)},
+        {
+            "form": form,
+            "dias": _por_dia(horarios),
+            "hoy": hoy,
+            "dia": dia,
+            "paso": paso,
+            "pasos": PASOS,
+            "mes": mes(ancla_del_mes(request.GET.get("mes") or dia.strftime("%Y-%m"), hoy),
+                       hoy, _conteos_por_dia(horarios)),
+            "franjas": _franjas_con_estado(dia, paso, del_dia),
+            "publicadas_del_dia": del_dia,
+        },
     )
+
+
+def _conteos_por_dia(horarios):
+    """fecha -> (libres, reservados), para los puntos del calendario."""
+    conteos = {}
+    for horario in horarios:
+        fecha = timezone.localtime(horario.inicio).date()
+        libres, reservados = conteos.get(fecha, (0, 0))
+        if horario.cita_vigente:
+            conteos[fecha] = (libres, reservados + 1)
+        else:
+            conteos[fecha] = (libres + 1, reservados)
+    return conteos
+
+
+def _franjas_con_estado(dia, paso, publicadas):
+    """Las franjas de la jornada, cada una con por qué se puede o no marcar.
+
+    Una franja ocupada no es marcable: se muestra con lo que ya hay ahi,
+    asi el profesional ve su dia completo en vez de adivinar que choca.
+    """
+    ahora = timezone.now()
+    resultado = []
+    for inicio, fin in franjas(dia, paso):
+        choque = next(
+            (h for h in publicadas if h.inicio < fin and h.fin > inicio),
+            None,
+        )
+        if choque is not None:
+            estado = "RESERVADO" if choque.cita_vigente else "DISPONIBLE"
+        elif inicio <= ahora:
+            estado = "PASADO"
+        else:
+            estado = None
+        resultado.append({
+            "valor": timezone.localtime(inicio).strftime("%H:%M"),
+            "inicio": inicio,
+            "fin": fin,
+            "estado": estado,
+            "libre": estado is None,
+            "horario": choque,
+        })
+    return resultado
 
 
 @require_POST

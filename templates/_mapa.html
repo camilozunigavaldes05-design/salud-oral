@@ -1,0 +1,33 @@
+{% comment %}
+Mapa de la consulta, incrustado desde OpenStreetMap.
+
+Sin clave ni facturación, al revés que el Embed API de Google. El iframe
+hace que el navegador del paciente contacte a openstreetmap.org: no le
+mandamos nada suyo, solo las coordenadas de la consulta, pero OSM verá su
+IP. Pasa con cualquier mapa incrustado, Google incluido. `loading=lazy`
+evita pagar esa conexión si nadie llega a scrollear hasta acá.
+
+El iframe se dibuja 22px más alto que su marco, que recorta. Eso deja
+fuera la barra de 20px que OSM pega abajo con un enlace de donación.
+
+**Por eso la atribución de abajo no se puede quitar.** Los datos de OSM
+son ODbL y exigen el crédito visible junto al mapa; al recortar su barra,
+el crédito pasa a ser responsabilidad de esta plantilla.
+
+Espera `profesional` en el contexto. `nota` reemplaza el texto de ayuda.
+{% endcomment %}
+<figure class="mapa">
+  <div class="mapa-marco">
+    <iframe class="mapa-lienzo"
+            src="{{ profesional.enlace_mapa_incrustado }}"
+            title="Mapa de {{ profesional.ubicacion }}"
+            loading="lazy" referrerpolicy="no-referrer"></iframe>
+  </div>
+  <figcaption class="mapa-pie">
+    <span>
+      ©&nbsp;<a href="https://www.openstreetmap.org/copyright"
+                target="_blank" rel="noopener noreferrer">Colaboradores de OpenStreetMap</a>
+    </span>
+    <span>{% if nota %}{{ nota }}{% else %}Para la ruta paso a paso, usa «Cómo llegar».{% endif %}</span>
+  </figcaption>
+</figure>

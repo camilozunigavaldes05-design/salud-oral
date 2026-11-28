@@ -1,0 +1,18 @@
+{% comment %}
+Foto de una persona, o sus iniciales si todavía no subió ninguna.
+
+Las iniciales no son un hueco esperando la foto: son una identidad
+legítima, del mismo tamaño y la misma forma, para que una lista con fotos
+y sin fotos no se vea rota.
+
+Espera `persona` (un Usuario) en el contexto. `tamano` ajusta la clase.
+{% endcomment %}
+{% if persona.retrato %}
+  <img class="retrato-foto{% if tamano %} retrato-{{ tamano }}{% endif %}"
+       src="{% url 'cuentas:retrato' persona.pk %}"
+       alt="Fotografía de {{ persona.nombre_completo|capfirst }}"
+       width="400" height="400" loading="lazy" decoding="async">
+{% else %}
+  <span class="retrato-foto retrato-iniciales{% if tamano %} retrato-{{ tamano }}{% endif %}"
+        aria-hidden="true">{{ persona.iniciales }}</span>
+{% endif %}

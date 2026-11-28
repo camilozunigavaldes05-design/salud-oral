@@ -8,7 +8,11 @@ que Django agrega por defecto a las etiquetas.
   <div class="campo{% if campo.field.widget.input_type == 'checkbox' %} casilla{% endif %}">
     {{ campo.errors }}
     <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-    {{ campo }}
+    {% if campo.field.camara %}
+      {% include "_tomar_foto.html" %}
+    {% else %}
+      {{ campo }}
+    {% endif %}
     {% if campo.help_text %}<div class="ayuda" id="{{ campo.auto_id }}_helptext">{{ campo.help_text }}</div>{% endif %}
   </div>
 {% endfor %}

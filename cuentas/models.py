@@ -49,6 +49,12 @@ class Usuario(AbstractUser):
     estado = models.CharField(max_length=25, choices=Estado.choices, default=Estado.ACTIVA)
     intentos_fallidos = models.PositiveIntegerField(default=0)
     bloqueado_hasta = models.DateTimeField(null=True, blank=True)
+    # Ruta dentro de almacenamiento_privado; la sirve una vista, no /static/.
+    # Va en Usuario y no en Profesional porque los dos roles tienen cara: el
+    # paciente quiere ver con quien se atiende, y el profesional quiere
+    # reconocer a quien entra por la puerta. Quien puede ver cual lo decide
+    # la vista, que no es lo mismo para los dos.
+    retrato = models.CharField(max_length=255, blank=True, default="")
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["first_name", "last_name"]
@@ -60,6 +66,15 @@ class Usuario(AbstractUser):
 
     def __str__(self):
         return f"{self.first_name} {self.last_name} ({self.email})"
+
+    @property
+    def iniciales(self):
+        """Para el circulo cuando no hay foto."""
+        return f"{(self.first_name or ' ')[:1]}{(self.last_name or ' ')[:1]}".upper().strip()
+
+    @property
+    def nombre_completo(self):
+        return f"{self.first_name} {self.last_name}".strip()
 
 
 class FichaClinica(models.Model):
@@ -127,6 +142,65 @@ MAPAS = "https://www.google.com/maps/dir/"
 PAIS = "Chile"
 
 
+def normalizar_comuna(valor):
+    """Espacios colapsados y Capital Inicial.
+
+    Vive suelta y no dentro de `Profesional.save` porque quien compara si
+    la comuna cambio necesita normalizar igual antes de comparar. Cuando
+    no era asi, el guardado normalizaba despues de la comparacion, el lugar
+    parecia distinto cada vez y se geocodificaba en cada guardado.
+    """
+    return " ".join((valor or "").split()).title()
+
+
+class Region(models.TextChoices):
+    """Las 16 regiones de Chile, de norte a sur, que es como se listan aca.
+
+    La comuna sigue siendo texto libre porque son 346 y cambian; la region
+    es corta y estable, y es lo que el paciente usa para acotar la busqueda
+    antes de mirar comunas.
+    """
+
+    ARICA = "ARICA", "Arica y Parinacota"
+    TARAPACA = "TARAPACA", "Tarapacá"
+    ANTOFAGASTA = "ANTOFAGASTA", "Antofagasta"
+    ATACAMA = "ATACAMA", "Atacama"
+    COQUIMBO = "COQUIMBO", "Coquimbo"
+    VALPARAISO = "VALPARAISO", "Valparaíso"
+    METROPOLITANA = "METROPOLITANA", "Metropolitana de Santiago"
+    OHIGGINS = "OHIGGINS", "Libertador General Bernardo O'Higgins"
+    MAULE = "MAULE", "Maule"
+    NUBLE = "NUBLE", "Ñuble"
+    BIOBIO = "BIOBIO", "Biobío"
+    ARAUCANIA = "ARAUCANIA", "La Araucanía"
+    RIOS = "RIOS", "Los Ríos"
+    LAGOS = "LAGOS", "Los Lagos"
+    AYSEN = "AYSEN", "Aysén del General Carlos Ibáñez del Campo"
+    MAGALLANES = "MAGALLANES", "Magallanes y de la Antártica Chilena"
+
+
+class Especialidad(models.TextChoices):
+    """Especialidades odontologicas, como las reconoce el registro chileno.
+
+    Era texto libre y quedo inservible para filtrar: en la base hay
+    "doctor" y "Odontologia" escritos a mano. Con opciones cerradas el
+    paciente puede elegir por lo que necesita en vez de adivinar como lo
+    escribio cada profesional.
+    """
+
+    GENERAL = "GENERAL", "Odontología general"
+    CIRUGIA = "CIRUGIA", "Cirugía y traumatología buco-maxilofacial"
+    ENDODONCIA = "ENDODONCIA", "Endodoncia"
+    IMAGENOLOGIA = "IMAGENOLOGIA", "Imagenología oral y maxilofacial"
+    IMPLANTOLOGIA = "IMPLANTOLOGIA", "Implantología buco-maxilofacial"
+    ODONTOPEDIATRIA = "ODONTOPEDIATRIA", "Odontopediatría"
+    ORTODONCIA = "ORTODONCIA", "Ortodoncia y ortopedia dentomaxilar"
+    PATOLOGIA = "PATOLOGIA", "Patología oral"
+    PERIODONCIA = "PERIODONCIA", "Periodoncia"
+    REHABILITACION = "REHABILITACION", "Rehabilitación oral"
+    TRASTORNOS = "TRASTORNOS", "Trastornos temporomandibulares y dolor orofacial"
+
+
 class Profesional(models.Model):
     usuario = models.OneToOneField(
         Usuario,
@@ -135,8 +209,19 @@ class Profesional(models.Model):
         related_name="profesional",
     )
     registro = models.CharField(max_length=20, unique=True)
-    especialidad = models.CharField(max_length=80)
+    especialidad = models.CharField(
+        max_length=20,
+        choices=Especialidad.choices,
+        default=Especialidad.GENERAL,
+    )
     centro = models.CharField(max_length=120)
+    region = models.CharField(
+        "región",
+        max_length=20,
+        choices=Region.choices,
+        blank=True,
+        default="",
+    )
     comuna = models.CharField(max_length=60)
     direccion = models.CharField(
         "dirección",
@@ -150,14 +235,27 @@ class Profesional(models.Model):
         blank=True,
         default="",
     )
+    # Las pone el geocodificador al guardar la direccion. Si quedan en None
+    # es que no se pudo ubicar: no hay mapa y el enlace cae al texto.
+    latitud = models.FloatField(null=True, blank=True)
+    longitud = models.FloatField(null=True, blank=True)
     verificado = models.BooleanField(default=False)
 
     class Meta:
         db_table = "profesional"
         verbose_name_plural = "profesionales"
 
+    def save(self, *args, **kwargs):
+        """Normaliza la comuna: el filtro la agrupa por texto exacto.
+
+        Sin esto "valparaiso", "Valparaiso" y " Valparaíso " son tres
+        comunas distintas en el desplegable, y ninguna encuentra a las otras.
+        """
+        self.comuna = normalizar_comuna(self.comuna)
+        return super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.usuario} - {self.especialidad}"
+        return f"{self.usuario} - {self.get_especialidad_display()}"
 
     @property
     def ubicacion(self):
@@ -170,8 +268,16 @@ class Profesional(models.Model):
         return bool(self.direccion.strip())
 
     @property
+    def esta_ubicado(self):
+        """Tiene coordenadas, o sea se puede dibujar su mapa."""
+        return self.latitud is not None and self.longitud is not None
+
+    @property
     def enlace_mapa(self):
         """Indicaciones hacia la consulta, o cadena vacia si no hay a donde.
+
+        Con coordenadas apunta al punto exacto. Sin ellas usa el texto de
+        la direccion, que Maps resuelve bien cuando hay calle y numero.
 
         Exige la direccion a proposito. Sin ella probamos a buscar por el
         nombre del centro y Maps devolvia un lugar equivocado con toda
@@ -180,7 +286,33 @@ class Profesional(models.Model):
         donde atiende nadie de aqui. Mandar al paciente a la direccion
         errada es peor que no darle el boton, porque no tiene como saberlo.
         """
-        if not self.tiene_direccion:
+        if self.esta_ubicado:
+            destino = f"{self.latitud},{self.longitud}"
+        elif self.tiene_direccion:
+            destino = f"{self.ubicacion}, {PAIS}"
+        else:
             return ""
-        destino = f"{self.ubicacion}, {PAIS}"
         return f"{MAPAS}?{urlencode({'api': '1', 'destination': destino})}"
+
+    @property
+    def enlace_mapa_incrustado(self):
+        """Mapa de OpenStreetMap centrado en la consulta, para un <iframe>.
+
+        OSM no pide clave ni facturacion, al reves que el Embed API de
+        Google. El recuadro son ~400 m de lado: se ve la manzana y las
+        calles de alrededor, que es lo que sirve para orientarse.
+        """
+        if not self.esta_ubicado:
+            return ""
+        margen = 0.004
+        caja = ",".join(str(round(valor, 5)) for valor in (
+            self.longitud - margen, self.latitud - margen,
+            self.longitud + margen, self.latitud + margen,
+        ))
+        parametros = urlencode({
+            "bbox": caja,
+            "layer": "mapnik",
+            "marker": f"{self.latitud},{self.longitud}",
+        })
+        return f"https://www.openstreetmap.org/export/embed.html?{parametros}"
+

@@ -1,7 +1,10 @@
+import io
+
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import redirect, render
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -17,7 +20,7 @@ from .forms import (
     RegistroPacienteForm,
     RegistroProfesionalForm,
 )
-from .models import FichaClinica, Usuario
+from .models import FichaClinica, Profesional, Usuario, normalizar_comuna
 
 PLANTILLAS_INICIO = {
     Usuario.Rol.PACIENTE: "cuentas/inicio_paciente.html",
@@ -192,13 +195,40 @@ def mi_ficha(request):
         return redirect("cuentas:inicio")
 
     ficha, _ = FichaClinica.objects.get_or_create(paciente=request.user)
-    form = FichaClinicaForm(request.POST or None, instance=ficha)
+    form = FichaClinicaForm(
+        request.POST or None,
+        request.FILES or None,
+        instance=ficha,
+    )
     if request.method == "POST" and form.is_valid():
         form.save()
+        _guardar_foto(request.user, form)
         messages.success(request, "Tus datos quedaron guardados.")
         return redirect("cuentas:inicio")
 
     return render(request, "cuentas/mi_ficha.html", {"form": form})
+
+
+def _guardar_foto(usuario, form):
+    """Aplica al usuario la foto nueva, o quita la que tenía.
+
+    La anterior se borra recién cuando la nueva ya está en disco: si el
+    guardado falla a medias, es preferible un archivo huérfano a un perfil
+    sin foto.
+    """
+    from .retratos import eliminar, guardar
+
+    anterior = usuario.retrato
+    if form.cleaned_data.get("quitar_foto"):
+        usuario.retrato = ""
+    elif getattr(form, "retrato", None):
+        usuario.retrato = guardar(usuario.pk, form.retrato)
+    else:
+        return
+
+    usuario.save(update_fields=["retrato"])
+    if anterior and anterior != usuario.retrato:
+        eliminar(anterior)
 
 
 @login_required
@@ -211,10 +241,13 @@ def mi_consulta(request):
     if profesional is None:
         return redirect("cuentas:inicio")
 
-    form = ConsultaForm(request.POST or None, instance=profesional)
+    form = ConsultaForm(
+        request.POST or None,
+        request.FILES or None,
+        instance=profesional,
+    )
     if request.method == "POST" and form.is_valid():
-        form.save()
-        messages.success(request, "Listo: tus pacientes ya pueden ver cómo llegar.")
+        _guardar_consulta(request, form, profesional)
         return redirect("cuentas:inicio")
 
     return render(
@@ -222,6 +255,102 @@ def mi_consulta(request):
         "cuentas/mi_consulta.html",
         {"form": form, "profesional": profesional},
     )
+
+
+def _guardar_consulta(request, form, profesional):
+    """Guarda la consulta, la foto y las coordenadas, en ese orden.
+
+    El geocodificador va al final y no puede tumbar el guardado: si no
+    responde, lo que el profesional escribió ya quedó grabado y solo se
+    pierde el mapa, que se avisa.
+    """
+    from .geocodificacion import coordenadas
+
+    lugar_anterior = Profesional.objects.values_list(
+        "direccion", "comuna", "centro"
+    ).get(pk=profesional.pk)
+
+    consulta = form.save(commit=False)
+    # La comuna se compara normalizada, igual que se guarda. Sin esto
+    # "Viña del Mar" guardada como "Viña Del Mar" parecía un lugar nuevo
+    # en cada guardado, y se pedían coordenadas que ya teníamos.
+    cambio_el_lugar = (
+        consulta.direccion,
+        normalizar_comuna(consulta.comuna),
+        consulta.centro,
+    ) != (
+        lugar_anterior[0],
+        normalizar_comuna(lugar_anterior[1]),
+        lugar_anterior[2],
+    )
+
+    if cambio_el_lugar:
+        consulta.latitud = consulta.longitud = None
+
+    consulta.save()
+    _guardar_foto(request.user, form)
+
+    # Se geocodifica si el lugar cambió **o si todavía no hay coordenadas**.
+    # Sin la segunda condición, quien ya tenía dirección guardada de antes
+    # nunca llegaba a tenerlas: guardaba, no cambiaba nada, y no se pedían.
+    hay_que_ubicar = cambio_el_lugar or not consulta.esta_ubicado
+    if hay_que_ubicar and consulta.tiene_direccion:
+        punto = coordenadas(f"{consulta.ubicacion}, Chile")
+        if punto:
+            consulta.latitud, consulta.longitud = punto
+            consulta.save(update_fields=["latitud", "longitud"])
+            messages.success(
+                request,
+                "Listo: tus pacientes ya pueden ver tu consulta en el mapa.",
+            )
+            return
+        messages.warning(
+            request,
+            "Guardamos tus datos, pero no pudimos ubicar esa dirección en el "
+            "mapa. Revisa que la calle y el número estén bien escritos.",
+        )
+        return
+
+    messages.success(request, "Tus datos quedaron guardados.")
+
+
+@login_required
+def retrato(request, pk):
+    """La foto de una persona, con reglas distintas según de quién sea.
+
+    La del profesional verificado la ve cualquiera con sesión: está en el
+    directorio y para eso la subió. La del paciente es dato suyo, así que
+    solo la ve él mismo y un profesional con una cita vigente, la misma
+    regla que gobierna su ficha y su historial.
+    """
+    from agenda.servicios import puede_ver_historial
+
+    from .retratos import MIME, leer
+
+    persona = get_object_or_404(Usuario, pk=pk)
+    if not persona.retrato:
+        raise Http404
+
+    if persona.rol == Usuario.Rol.PROFESIONAL:
+        permitido = Profesional.objects.filter(pk=persona.pk, verificado=True).exists()
+    elif persona.pk == request.user.pk:
+        permitido = True
+    else:
+        permitido = puede_ver_historial(request.user, persona)
+
+    if not permitido:
+        raise Http404
+
+    try:
+        contenido = leer(persona.retrato)
+    except (FileNotFoundError, OSError):
+        raise Http404
+
+    respuesta = FileResponse(io.BytesIO(contenido), content_type=MIME)
+    # El nombre del archivo lleva un uuid: si cambia la foto, cambia la URL,
+    # así que se puede cachear sin riesgo de servir una cara vieja.
+    respuesta["Cache-Control"] = "private, max-age=86400"
+    return respuesta
 
 
 @require_POST

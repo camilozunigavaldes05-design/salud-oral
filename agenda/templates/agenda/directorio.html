@@ -13,27 +13,94 @@
     </div>
   </header>
 
+  {% comment %}
+  El filtro va por GET: así una búsqueda se puede compartir, recargar y
+  deshacer con el botón "atrás" del navegador. Sin JavaScript funciona
+  igual, apretando "Filtrar"; con JavaScript el cambio de cualquier
+  desplegable ya envía y el botón sobra.
+  {% endcomment %}
+  <form class="filtro" method="get" data-auto-enviar>
+    <div class="filtro-campos">
+      {% for campo in filtro %}
+        <div class="campo">
+          <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+          {{ campo }}
+        </div>
+      {% endfor %}
+    </div>
+    <div class="filtro-acciones">
+      <button type="submit" class="boton boton-secundario boton-chico" data-ocultar-con-js>
+        <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-magnifying-glass"></use></svg>
+        Filtrar
+      </button>
+      {% if hay_filtros %}
+        <a class="boton boton-claro boton-chico" href="{% url 'agenda:directorio' %}">
+          <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-x"></use></svg>
+          Quitar filtros
+        </a>
+      {% endif %}
+    </div>
+  </form>
+
+  <p class="filtro-cuenta" role="status">
+    {% if hay_filtros %}
+      {{ total }} {{ total|pluralize:"profesional,profesionales" }}
+      {{ total|pluralize:"coincide,coinciden" }} con tu búsqueda.
+    {% else %}
+      {{ total }} {{ total|pluralize:"profesional,profesionales" }}
+      con horas disponibles.
+    {% endif %}
+  </p>
+
   {% if profesionales %}
     <div class="rejilla">
       {% for profesional in profesionales %}
-        <section class="tarjeta opcion">
-          <h2 class="heading-6">
-            {{ profesional.usuario.first_name|capfirst }} {{ profesional.usuario.last_name|capfirst }}
-          </h2>
-          <p class="body-6">
-            {{ profesional.especialidad|capfirst }}<br>
-            {% if profesional.direccion %}{{ profesional.direccion }}<br>{% endif %}
-            {{ profesional.centro|capfirst }}, {{ profesional.comuna|capfirst }}
-          </p>
-          <p>
-            <span class="estado estado-ACTIVA">Registro verificado</span>
-            {% include "_como_llegar.html" %}
-          </p>
+        {% comment %}
+        La persona primero: foto, nombre y especialidad arriba; dónde
+        atiende abajo. El paciente elige a quién ve, no una dirección.
+        {% endcomment %}
+        <section class="tarjeta ficha-profesional">
+          <header class="ficha-profesional-cabecera">
+            {% include "_retrato.html" with persona=profesional.usuario %}
+            <div class="ficha-profesional-quien">
+              <h2 class="heading-6">
+                {{ profesional.usuario.first_name|capfirst }} {{ profesional.usuario.last_name|capfirst }}
+              </h2>
+              <p class="ficha-profesional-especialidad">
+                {{ profesional.get_especialidad_display }}
+              </p>
+              <span class="estado estado-ACTIVA">Registro verificado</span>
+            </div>
+          </header>
+
+          {% include "_ubicacion.html" %}
+
           <div class="acciones">
-            <a class="boton" href="{% url 'agenda:horarios_profesional' profesional.pk %}">Ver horarios</a>
+            <a class="boton boton-ancho" href="{% url 'agenda:horarios_profesional' profesional.pk %}">
+              <svg class="icono" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-calendar-dots"></use></svg>
+              Ver horarios
+            </a>
           </div>
         </section>
       {% endfor %}
+    </div>
+  {% elif hay_filtros %}
+    {% comment %}
+    Vacío por el filtro, no porque no haya nadie. Son dos situaciones
+    distintas y la salida también: acá lo que corresponde es ampliar la
+    búsqueda, no volver al inicio.
+    {% endcomment %}
+    <div class="vacio">
+      <span class="icono-circulo" aria-hidden="true">
+        <svg class="icono-grande" aria-hidden="true"><use href="{% static 'img/iconos.svg' %}#i-magnifying-glass"></use></svg>
+      </span>
+      <p class="body-6">
+        Ningún profesional coincide con lo que buscas. Prueba con una
+        especialidad distinta, otra comuna, o déjalo a cualquier hora.
+      </p>
+      <div class="acciones">
+        <a class="boton" href="{% url 'agenda:directorio' %}">Ver todos los profesionales</a>
+      </div>
     </div>
   {% else %}
     <div class="vacio">
@@ -49,4 +116,8 @@
       </div>
     </div>
   {% endif %}
+{% endblock %}
+
+{% block guiones %}
+  <script src="{% static 'js/auto-enviar.js' %}?v={{ v_estaticos }}" defer></script>
 {% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block titulo %}Página no encontrada{% endblock %}
+
+{% comment %}
+Un 404 acá casi siempre es un enlace viejo: una evaluación borrada, una
+cita que ya no existe, o una URL escrita a mano. No hace falta más que
+decirlo y devolver a terreno conocido.
+{% endcomment %}
+{% block contenido %}
+  <div class="vacio" style="padding-top: var(--s-600);">
+    <span class="icono-circulo" aria-hidden="true">
+      <svg class="icono-grande" aria-hidden="true">
+        <use href="{% static 'img/iconos.svg' %}#i-magnifying-glass"></use>
+      </svg>
+    </span>
+
+    <h1 class="heading-4">No encontramos esta página</h1>
+
+    <p class="body-6">
+      El enlace puede estar vencido, o lo que buscabas ya no existe.
+    </p>
+
+    <div class="acciones">
+      <a class="boton" href="{% url 'cuentas:inicio' %}">Ir a mi inicio</a>
+    </div>
+  </div>
+{% endblock %}
