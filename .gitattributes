@@ -1,0 +1,15 @@
+# Normaliza los saltos de linea para que no dependan de quien edita.
+* text=auto
+
+# Los scripts que corre el servidor van siempre con saltos de Unix. Con
+# CRLF, Linux falla con "bad interpreter: /usr/bin/env bash^M", y el
+# mensaje no deja claro que el problema es el archivo y no el comando.
+*.sh text eol=lf
+
+# Binarios: que git no intente convertir nada.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pt binary
