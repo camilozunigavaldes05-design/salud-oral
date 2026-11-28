@@ -112,6 +112,18 @@ git clone https://github.com/camilozunigavaldes05-design/salud-oral.git
 
 5. Abre en VS Code la carpeta `salud-oral` que se acaba de crear (**Archivo → Abrir carpeta**) y abre de nuevo la terminal.
 
+6. **Cámbiate a la rama con el trabajo más reciente.** Al clonar quedas en
+   `main`, que solo tiene lo que ya pasó por Pull Request. Lo último está en
+   la rama de trabajo:
+
+```bash
+git checkout feature/rediseno-frontend
+```
+
+> Mira primero si esa rama ya se unió a `main` (ver
+> [Trabajo con ramas](#5-trabajo-con-ramas-y-pull-requests)). Si ya está unida,
+> `main` basta y este paso sobra.
+
 ### Paso 5. Crear el entorno virtual e instalar los paquetes
 
 ```bash
@@ -248,6 +260,62 @@ git push
 - `git add .` prepara todos los cambios.
 - `git commit -m "..."` guarda una versión con una descripción.
 - `git push` la sube a GitHub para que el resto la vea.
+
+### Ver la aplicación en el celular
+
+La aplicación está pensada para el teléfono, y hay cosas que **solo** se pueden
+probar ahí: que la cámara se abra al tocar «Tomar una foto», que los botones se
+alcancen con el pulgar, que nada se salga de la pantalla.
+
+El teléfono y el computador tienen que estar en **el mismo WiFi**.
+
+**1. Averigua la IP de tu computador en la red.** En PowerShell:
+
+```powershell
+ipconfig
+```
+
+Busca la línea `Dirección IPv4` de tu adaptador WiFi. Es algo como
+`192.168.1.82`. Ignora las que empiecen con `172.` : esas son de máquinas
+virtuales y no sirven.
+
+**2. Agrega esa IP al `.env`,** en la línea que ya existe:
+
+```
+ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.82
+```
+
+Sin esto Django muestra una página **DisallowedHost** que dice exactamente
+qué IP falta agregar. Si la ves, es esto: copia la IP que te nombra, pégala
+en la línea de arriba y **reinicia el servidor** (el `.env` se lee al
+arrancar, no en cada petición).
+
+**3. Levanta el servidor abierto a la red** (no solo a tu propio computador):
+
+```bash
+python manage.py runserver 0.0.0.0:8000
+```
+
+**4. En el teléfono**, abre el navegador y entra a tu IP con el puerto:
+
+```
+http://192.168.1.82:8000/
+```
+
+> **La primera vez Windows pregunta** si permites que Python acepte conexiones.
+> Hay que decir que sí, o el teléfono no llega.
+
+#### Si no carga
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| Página «DisallowedHost» | Falta la IP en `ALLOWED_HOSTS` | La propia página dice qué IP agregar. Pégala y **reinicia** el servidor |
+| No carga nada, se queda esperando | El firewall bloquea el puerto, o el router aísla los dispositivos | Prueba con los datos móviles apagados; si sigue, el router tiene «aislamiento de clientes» activado |
+| Carga pero sin estilos | Estás entrando a `127.0.0.1` desde el teléfono | Esa dirección es el propio teléfono. Usa la IP del computador |
+
+> La cámara funciona por HTTP en la red local porque se abre con el atributo
+> `capture` del formulario, no con JavaScript. Si algún día se cambia por
+> acceso directo a la cámara, va a hacer falta HTTPS incluso en local.
 
 ### Cómo escribir buenos mensajes de commit
 
