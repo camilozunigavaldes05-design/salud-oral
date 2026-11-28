@@ -133,19 +133,42 @@ Sabrás que el entorno está activo porque aparece `(venv)` al inicio de la lín
 2. Pega el contenido que te enviará Camilo **por mensaje privado**. Tiene esta forma:
 
 ```
+DEBUG=True
+ALLOWED_HOSTS=localhost,127.0.0.1
+SECRET_KEY='...'
+
 DB_NAME=postgres
 DB_USER=...
 DB_PASSWORD=...
 DB_HOST=...
 DB_PORT=5432
-SECRET_KEY='...'
+
 EMAIL_USER=...
 EMAIL_PASSWORD=...
+
+SUPABASE_URL=https://qzbnqhnbmicqxalwtuqe.supabase.co
+SUPABASE_SERVICE_KEY=
+SUPABASE_BUCKET=salud-oral
 ```
 
 3. Guarda con `Ctrl + S`.
 
+> **Guarda el archivo en UTF-8.** Si lo creas desde PowerShell con `>` o
+> `Set-Content` sin `-Encoding utf8`, queda en UTF-16 y la aplicación no
+> lee **ninguna** variable, sin decir por qué. Lo más seguro es crearlo
+> desde VS Code.
+
 > `EMAIL_USER` y `EMAIL_PASSWORD` son la cuenta de Gmail del proyecto y su **contraseña de aplicación** (16 letras, sin espacios). Si no las tienes, la aplicación funciona igual: los correos no se envían, sino que se muestran en la terminal donde corre `runserver`.
+
+> `SUPABASE_SERVICE_KEY` puede quedar **vacía** para trabajar en tu
+> computador: las fotos se guardan en la carpeta `almacenamiento_privado/`.
+> Solo hace falta al publicar, porque allá el disco se borra en cada
+> despliegue. Si la pones, las fotos van a Supabase y cada carga tarda
+> un segundo más desde Chile, que es normal.
+
+> Para probar desde el **celular**, agrega la IP de tu computador a
+> `ALLOWED_HOSTS` (por ejemplo `192.168.1.82`) y levanta el servidor con
+> `python manage.py runserver 0.0.0.0:8000`. Tienen que estar en el mismo WiFi.
 
 > **Nunca subas este archivo a GitHub ni lo compartas en grupos.** El `.gitignore` ya lo protege, pero no lo copies a otras carpetas ni lo pegues en otros lados.
 

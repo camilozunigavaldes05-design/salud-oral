@@ -1,0 +1,35 @@
+# Despliegue en Render. Se puede crear el servicio a mano con estos
+# mismos valores; tenerlo en el repo evita que se pierdan.
+services:
+  - type: web
+    name: salud-oral
+    runtime: python
+    plan: free
+    region: oregon          # la misma zona que Supabase (us-west-2)
+    buildCommand: "./build.sh"
+    # UN SOLO worker, y esto no es negociable: el modelo ocupa 346 MB y
+    # cada worker carga su propia copia. Con dos, el plan gratuito (512 MB)
+    # se queda sin memoria al arrancar. Los hilos comparten memoria, asi
+    # que dan concurrencia sin duplicar el modelo.
+    startCommand: "gunicorn config.wsgi:application --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT"
+    healthCheckPath: /ingresar/
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.0"
+      - key: DEBUG
+        value: "False"
+      - key: PRECARGAR_MODELO
+        # El plan gratuito duerme a los 15 min. Al despertar conviene que
+        # el modelo se cargue durante el arranque y no durante la primera
+        # evaluacion, que tiene 10 segundos de limite.
+        value: "True"
+      # El resto se cargan a mano en el panel de Render, porque son
+      # secretos y no pueden vivir en el repo:
+      #   SECRET_KEY            (uno nuevo, distinto al de desarrollo)
+      #   ALLOWED_HOSTS         salud-oral.onrender.com
+      #   CSRF_TRUSTED_ORIGINS  https://salud-oral.onrender.com
+      #   DB_NAME DB_USER DB_PASSWORD DB_HOST DB_PORT DB_SSLMODE
+      #   SUPABASE_URL          https://qzbnqhnbmicqxalwtuqe.supabase.co
+      #   SUPABASE_SERVICE_KEY  (service_role, del panel de Supabase)
+      #   SUPABASE_BUCKET       salud-oral
+      #   EMAIL_*               si se quiere correo real

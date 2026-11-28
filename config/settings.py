@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 
 import os
+import sys
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -27,9 +28,28 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv("SECRET_KEY")
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Sale del .env, que ya traia la variable: estaba escrito a mano aca y la
+# ignoraba. Al publicar hay que poner DEBUG=False, o Django muestra la
+# traza completa del error, con la configuracion adentro, a quien sea.
+DEBUG = os.getenv("DEBUG", "False").strip().lower() in ("1", "true", "si", "yes")
 
-ALLOWED_HOSTS = []
+# Dominios desde los que se acepta servir. Con DEBUG y la lista vacia,
+# Django deja pasar solo localhost. Para probar desde el celular en la
+# misma red se agrega la IP del PC al .env; va por variable de entorno y
+# no escrita aca para no dejar la IP de nadie en el repo del equipo.
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv("ALLOWED_HOSTS", "").split(",")
+    if host.strip()
+]
+
+# Django 4+ exige declarar el origen para los POST que no son del mismo
+# sitio. Sin esto, al publicar, todos los formularios fallan con 403.
+CSRF_TRUSTED_ORIGINS = [
+    origen.strip()
+    for origen in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origen.strip()
+]
 
 
 # Application definition
@@ -50,6 +70,10 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Sirve los archivos estaticos sin nginx delante. Va aqui y no mas
+    # abajo: tiene que ver la peticion antes que nadie para responder el
+    # CSS sin pasar por el resto del stack.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -134,6 +158,35 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
+# Donde collectstatic deja todo junto para que WhiteNoise lo sirva.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        # Comprime y le pone un hash al nombre: el navegador puede
+        # cachear para siempre y aun asi ver el cambio al desplegar.
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
+
+
+# --- Seguridad al publicar -------------------------------------------------
+# Solo cuando DEBUG esta apagado: en local romperian el desarrollo, porque
+# no hay HTTPS y las cookies seguras no viajarian.
+if not DEBUG:
+    # Render corta el TLS antes de llegar aca y avisa por esta cabecera.
+    # Sin esto Django cree que todo es HTTP y redirige en un bucle infinito.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # Un ano, que es lo que piden las listas de precarga de HSTS.
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = "DENY"
 
 AUTH_USER_MODEL = "cuentas.Usuario"
 
@@ -142,6 +195,25 @@ LOGIN_REDIRECT_URL = "cuentas:inicio"
 LOGOUT_REDIRECT_URL = "cuentas:login"
 
 ALMACENAMIENTO_PRIVADO = BASE_DIR / "almacenamiento_privado"
+
+# Supabase Storage. Con estas tres variables puestas, las imagenes van
+# alla; sin ellas, al disco de arriba. Publicado hay que ponerlas: el
+# disco del servidor es efimero y cada despliegue borraria las fotos.
+# La clave es la de servicio (service_role), no la publica: el bucket es
+# privado y solo el servidor escribe y lee en el.
+SUPABASE_URL = os.getenv("SUPABASE_URL", "")
+SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
+SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET", "salud-oral")
+
+# Las pruebas NUNCA tocan Supabase. Sin esto, cualquiera que corriera
+# `manage.py test` con el .env de produccion a mano estaria escribiendo y
+# borrando objetos del bucket real: las pruebas de imagenes sustituyen
+# ALMACENAMIENTO_PRIVADO, que es justo lo que el backend de Supabase
+# ignora. Se apaga aca y no en cada prueba porque olvidarlo en una sola
+# bastaria para borrar las fotos de un paciente.
+if "test" in sys.argv:
+    SUPABASE_URL = ""
+    SUPABASE_SERVICE_KEY = ""
 
 
 # Email

@@ -1,24 +1,26 @@
+"""Imagenes de las evaluaciones.
+
+El backend (disco o Supabase) lo decide config.almacenamiento; aca solo
+vive como se nombran los archivos de esta app.
+"""
+
 import uuid
 
-from django.conf import settings
-from django.core.files.base import ContentFile
-from django.core.files.storage import FileSystemStorage
+from config.almacenamiento import eliminar as _eliminar
+from config.almacenamiento import guardar as _guardar
+from config.almacenamiento import leer as _leer
 
-
-def _almacenamiento():
-    return FileSystemStorage(location=settings.ALMACENAMIENTO_PRIVADO)
+TIPOS = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png"}
 
 
 def guardar_imagen(paciente_id, contenido, extension):
     nombre = f"pacientes/{paciente_id}/{uuid.uuid4().hex}.{extension}"
-    return _almacenamiento().save(nombre, ContentFile(contenido))
+    return _guardar(nombre, contenido, TIPOS.get(extension, "image/jpeg"))
 
 
 def leer_imagen(nombre):
-    with _almacenamiento().open(nombre, "rb") as archivo:
-        return archivo.read()
+    return _leer(nombre)
 
 
 def eliminar_imagen(nombre):
-    if nombre:
-        _almacenamiento().delete(nombre)
+    _eliminar(nombre)
